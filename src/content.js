@@ -7,8 +7,8 @@
 const MIN_W = 100;
 const MIN_H = 100;
 const PREBLUR_MIN = 100;
-const NSFW_THRESHOLD = 0.6; // user-tuned: raised to stop false blocks
-const NSFL_THRESHOLD = 0.6;
+const NSFW_THRESHOLD = 0.5; // user-tuned: raised to stop false blocks
+const NSFL_THRESHOLD = 0.5;
 // The one verdict rule, shared by every block site (image URLs, video
 // frames, video posters). NSFL (extreme) blocks on its threshold; NSFW
 // (sexual/porn) blocks on its threshold; everything else is SFW. No
@@ -77,6 +77,11 @@ function watch(img) {
   const src = img.currentSrc || img.src;
 
   // A real, classifiable src is present — process it now.
+  // Arm the observer FIRST so src attribute changes are caught, even for
+  // lazy-loaded images that might swap from a small data: placeholder to a
+  // real image after the size gate in consider() rejects the placeholder.
+  armSrcObserver(img);
+
   if (isClassifiableUrl(src)) {
     handleImg(img);
     // A small data: src (sent to offscreen, or size-gated like a 1x1
@@ -93,12 +98,13 @@ function watch(img) {
 
   // No classifiable src yet: lazy-load (empty src, a data: placeholder that
   // gets swapped in later, SPA hydration), or SVG. Don't give up — wait for a
-  // classifiable src to appear, then process it. Previously this set the
-  // guard and returned, so a src that arrived later was missed forever on
-  // that page.
+  // classifiable src to appear, then process it. Arm the observer FIRST so
+  // any src change (even immediate) is caught before the guard is set —
+  // previously the guard came first, so a src arriving later was missed
+  // forever on that page.
   if (img.dataset.nsfwWatch === "waiting") return;
-  img.dataset.nsfwWatch = "waiting";
   armSrcObserver(img);
+  img.dataset.nsfwWatch = "waiting";
 }
 
 // The src-attribute observer, serving two states:
@@ -159,8 +165,9 @@ function onLoaded(img) {
   }
 
   // Size is knowable now — release tiny images immediately, no model needed.
+  // Tiny images: max(dim1, dim2) < MIN_W (decorative/small, no classification needed)
   if (img.naturalWidth && img.naturalHeight &&
-      (img.naturalWidth < MIN_W || img.naturalHeight < MIN_H)) {
+      Math.max(img.naturalWidth, img.naturalHeight) < MIN_W) {
     img.classList.remove("nsfw-mvp-pending");
     if (!img.dataset.nsfwClassified) img.dataset.nsfwClassified = img.currentSrc || img.src;
     return;
@@ -195,8 +202,10 @@ function consider(img) {
     return;
   }
 
+  // Size is knowable now — release tiny images immediately, no model needed.
+  // Tiny images: max(dim1, dim2) < MIN_W (decorative/small, no classification needed)
   if (img.naturalWidth && img.naturalHeight &&
-      (img.naturalWidth < MIN_W || img.naturalHeight < MIN_H)) {
+      Math.max(img.naturalWidth, img.naturalHeight) < MIN_W) {
     img.classList.remove("nsfw-mvp-pending");
     img.dataset.nsfwClassified = url;
     return;
