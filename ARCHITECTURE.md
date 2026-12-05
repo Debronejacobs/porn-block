@@ -41,8 +41,8 @@ graph TD
     B -->|domain blocked| C[BLOCKED - redirect to block page<br>zero inference cost]
     B -->|user-blocked URL| C2[BLOCKED - redirect to block page<br>dynamic main_frame rule]
     B -->|pass| E[Tier 1: cheap filters]
-    E -->|icon / data URI / hidden| D[do nothing]
-    E -->|candidate| F[Tier 2: vision]
+    E -->|icon / hidden| D[do nothing]
+    E -->|data URI| F[classified via offscreen fetch]
     F -->|image: classify URL| H[offscreen ORT<br>image session]
     F -->|video / GIF: sample frames| I[offscreen ORT<br>image session, per-frame]
     H --> J{Fusion}
@@ -81,7 +81,44 @@ must pass the same validation pipeline.
   `resourceTypes: ["main_frame"]` → `extensionPath: "/blocked.html"`. Higher
   priority wins, so navigations get our block page; everything else is
   silently blocked. Total ≈ 2× rules (~194 for 77k domains) — still trivial.
-- Known tradeoff: the static redirect cannot carry the blocked domain (no
+43:      │ - Find imgs │     │ - Routing   │     │                  │
+44:      │             │     │ - Routing   │     │                  │
+45:      │ - Find imgs │     │ - Lifecycle │     │                  │
+46:      │             │     │             │     │                  │
+47:      │             │     │             │     │                  │
+48:      │             │     │             │     │                  │
+49:      │             │     │             │     │                  │
+50:      │             │     │             │     │                  │
+51:      │             │     │             │     │                  │
+52:      │             │     │             │     │                  │
+53:      │             │     │             │     │                  │
+54:      │             │     │             │     │                  │
+55:      │             │     │             │     │                  │
+56:      │             │     │             │     │                  │
+57:      │             │     │             │     │                  │
+58:      │             │     │             │     │                  │
+59:      │             │     │             │     │                  │
+60:      │             │     │             │     │                  │
+61:      │             │     │             │     │                  │
+62:      │             │     │             │     │                  │
+63:      │             │     │             │     │                  │
+64:      │             │     │             │     │                  │
+65:      │             │     │             │     │                  │
+66:      │             │     │             │     │                  │
+67:      │             │     │             │     │                  │
+68:      │             │     │             │     │                  │
+69:      │             │     │             │     │                  │
+70:      │             │     │             │     │                  │
+71:      │             │     │             │     │                  │
+72:      │             │     │             │     │                  │
+73:      │             │     │             │     │                  │
+74:      │             │     │             │     │                  │
+75:      │             │     │             │     │                  │
+76:      │             │     │             │     │                  │
+77:      │             │     │             │     │                  │
+78:      │             │     │             │     │                  │
+79:      │             │     │             │     │                  │
+80:      └─────────────┘     └─────────────┘     └──────────────────┘
   per-rule substitution for batched domains), so `blocked.html` is generic.
   A "proceed anyway" button requires knowing the domain — it needs the
   follow-up design (webNavigation+`tabs.update` or regex-substitution dynamic
@@ -150,7 +187,7 @@ unblocked URL can be re-blocked — evidence is irrelevant, it's the user's call
 
 ### Tier 1 — Cheap filters (shipped)
 
-- Triage that gates vision: size ≥100×100, visible, non-`data:`, skip svg.
+- Triage that gates vision: longest side ≥100 px, visible, skip svg. `data:` URIs and `blob:` URLs are classified too (offscreen fetch; in-page capture for blob).
 - **Text priors are dropped for v1** (no text model, no keyword list):
   their only job was to tighten thresholds/video cadence, and v1 has no
   page-level meter to feed. Video cadence is a fixed constant instead.
@@ -169,7 +206,8 @@ insert, fail-closed on error.
 **5.1 Evaluation bench — cancelled.**
 The model creator has published the evaluation for
 `image-safety-classifier-xs`; both NSFW and NSFL thresholds are user-tuned
-to **0.6** (raised from 0.5 to stop false blocks of SFW video/images).
+constants in `content.js` (0.55 / 0.55 as of the P0+P1 fix; tune up if SFW media
+is falsely blocked).
 Drawn-content gap (anime/hentai): a small CLIP second
 head (zero-shot or linear probe) is built **only** if misses are observed
 in real use — not pre-emptively.
