@@ -24,6 +24,8 @@ function verdictFromProbs(probs) {
 
 const PROXIMITY = 400; // px beyond viewport where we start classifying
 
+const ANIMATED_RE = /\.(gif|webp|apng)($|[?#])/i; // animated formats -> frame sampler
+
 let enabled = true;
 chrome.storage.local.get({ enabled: true }, (v) => { enabled = v.enabled; });
 chrome.storage.onChanged.addListener((ch, area) => {
@@ -198,7 +200,10 @@ function consider(img) {
         if (verdict && enabled) occlude(img, verdict);
         else img.classList.remove("nsfw-mvp-pending"); // SFW — render normally
       })
-      .catch((e) => console.warn("[pornblock] classify failed:", e?.message || e));
+      .catch((e) => {
+        console.warn("[pornblock] classify failed:", e?.message || e);
+        img.classList.remove("nsfw-mvp-pending"); // offscreen died - don't leave it blurred
+      });
   } catch (e) {
     // sendMessage throws synchronously when the context is invalidated
     contextValid();
@@ -242,6 +247,11 @@ function attachIndicator(el, verdict) {
 
   el.parentNode.insertBefore(indicator, el.nextSibling);
 }
+
+// "Unclassifiable => leave visible": release the fail-closed blur. Every terminal
+// path that does NOT occlude (unclassifiable, SFW, fetch/decode failure) must call
+// this - otherwise a blurred element is left permanently covered.
+function revealMedia(el) { el.classList.remove("nsfw-mvp-pending"); }
 
 // Darken-only block for <img> (static images + GIFs): solid black, no
 // pixels, no silhouette, layout-preserving.
@@ -360,10 +370,12 @@ function rearmMedia() {
 }
 
 function routeImg(img) {
-  // Animated GIFs are sampled frame-by-frame by the media sampler; static
-  // images keep the existing URL-classification path.
+  // Animated media (GIF / WebP / APNG) is sampled frame-by-frame by the media
+  // sampler; static images keep the existing URL-classification path.
+  // Extensionless / content-type-only animated GIFs can't be detected from the
+  // URL - they fall through to the static path and classify frame 1 (best effort).
   const url = img.currentSrc || img.src;
-  if (url && !url.startsWith("data:") && /\.gif($|[?#])/i.test(url)) watchMedia(img);
+  if (url && !url.startsWith("data:") && ANIMATED_RE.test(url)) watchMedia(img);
   else watch(img);
 }
 
@@ -445,23 +457,36 @@ function startSampling(el) {
         if (e instanceof DOMException && e.name === "SecurityError") {
           el.dataset.nsfwUnclassifiable = "1"; // leave visible, never retry this source
           console.debug("[pornblock] unclassifiable: cross-origin tainted <video>, leaving visible");
+          revealMedia(el);
           stopSampling(el);
         } else {
           console.warn("[pornblock] frame capture failed:", e?.message || e);
         }
       }
     } else {
-      // GIF: sample the first frame at t=0/1/3s via ImageDecoder; the
-      // pending blur keeps the element covered until a verdict lands.
-      gifFrame(el, ts).then(finish, (e) => {
-        if (e instanceof DOMException && e.name === "SecurityError") {
-          el.dataset.nsfwUnclassifiable = "1";
-          console.debug("[pornblock] unclassifiable: cross-origin GIF (tainted canvas), leaving visible");
+      // Animated media: sample frames at t=0/1/3s via ImageDecoder; the pending
+      // blur keeps the element covered until a verdict lands.
+      gifFrame(el, ts).then(({ dataUrl, frames }) => {
+        finish(dataUrl);
+        if (frames === 1 && el.dataset.nsfwSampleTimer) {
+          // Static (single-frame webp/apng/gif): one sample is enough - stop
+          // re-sampling the same frame. The in-flight sample still resolves.
+          clearInterval(Number(el.dataset.nsfwSampleTimer));
+          delete el.dataset.nsfwSampleTimer;
+        }
+      }, (e) => {
+        if (e && e.pbFetchBlocked) {
+          // Cross-origin: the in-page fetch is origin-bound (CORS). Fall back to
+          // the offscreen URL path (host permissions, no CORS), which decodes +
+          // classifies frame 1. consider() owns the verdict + the pending class.
           stopSampling(el);
+          consider(el);
         } else {
-          // Undecodable source — unclassifiable ⇒ leave visible, stop.
+          // Tainted canvas (SecurityError) or undecodable source:
+          // unclassifiable => leave visible (reveal), stop.
           el.dataset.nsfwUnclassifiable = "1";
-          console.debug("[pornblock] unclassifiable GIF, leaving visible:", e?.message || e);
+          console.debug("[pornblock] unclassifiable media, leaving visible:", e?.message || e);
+          revealMedia(el);
           stopSampling(el);
         }
       });
@@ -480,14 +505,25 @@ function drawFrame(video) {
 
 async function gifFrame(img, tMs) {
   const url = img.currentSrc || img.src;
-  if (!url || url.startsWith("data:")) throw new Error("no gif source to decode");
-  const buf = await (await fetch(url)).arrayBuffer();
+  if (!url || url.startsWith("data:")) throw new Error("no media source to decode");
+  let buf;
+  try {
+    buf = await (await fetch(url)).arrayBuffer();
+  } catch (e) {
+    // CORS / network: an in-page fetch is origin-bound. The <img> itself still
+    // loads cross-origin, so this is a sampler limit, not a bad source - tag it
+    // so the caller falls back to the offscreen URL path.
+    const err = new Error("media fetch blocked (CORS/network): " + (e?.message || e));
+    err.pbFetchBlocked = true;
+    throw err;
+  }
   const decoder = new ImageDecoder({ data: buf });
   try {
     const track = decoder.tracks()[0];
-    if (!track || !track.canDecodeFrame(0)) throw new Error("undecodable GIF source");
+    if (!track || !track.canDecodeFrame(0)) throw new Error("undecodable media source");
+    const frames = track.length;
     let d = null;
-    for (let i = 0; i < track.length; i++) {
+    for (let i = 0; i < frames; i++) {
       d = await track.decode(i);
       if (d.timestamp >= tMs) break;
     }
@@ -496,7 +532,7 @@ async function gifFrame(img, tMs) {
     c.width = d.image.width;
     c.height = d.image.height;
     c.getContext("2d").drawImage(d.image, 0, 0);
-    return c.toDataURL("image/jpeg", 0.8);
+    return { dataUrl: c.toDataURL("image/jpeg", 0.8), frames };
   } finally {
     decoder.close();
   }
@@ -538,11 +574,13 @@ function sendSample(msg, el, reqId, onDone) {
           } else if (res?.unclassifiable) {
             // Undecodable on the offscreen side: leave visible, never retry.
             el.dataset.nsfwUnclassifiable = "1";
+            revealMedia(el);
             console.debug("[pornblock] unclassifiable frame, leaving visible");
             stopSampling(el);
           } else {
             console.warn("[pornblock] frame classify failed:", res?.error || "no response");
-            stopSampling(el); // keep the element visible; no evidence, no meter
+            revealMedia(el); // no evidence, no meter - keep the element visible
+            stopSampling(el);
           }
           job.complete();
         }, (e) => {
@@ -550,6 +588,7 @@ function sendSample(msg, el, reqId, onDone) {
             contextValid();
           } else {
             console.warn("[pornblock] frame classify failed:", e?.message || e);
+            revealMedia(el); // no verdict - don't leave it blurred
             stopSampling(el);
           }
           job.complete();
@@ -657,9 +696,9 @@ function watchMedia(el) {
   el.dataset.nsfwWatchMedia = "1";
   mediaWatchers.add(el);
   if (el.tagName === "IMG") {
-    // Animated GIFs only — everything else goes through the existing URL path.
+    // Animated media (gif/webp/apng) - everything else goes through the URL path.
     const url = el.currentSrc || el.src;
-    if (!url || url.startsWith("data:") || !/\.gif($|[?#])/i.test(url)) {
+    if (!url || url.startsWith("data:") || !ANIMATED_RE.test(url)) {
       mediaWatchers.delete(el);
       return;
     }
