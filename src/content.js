@@ -7,7 +7,7 @@
 const MIN_W = 100;
 const MIN_H = 100;
 const PREBLUR_MIN = 100;
-const NSFW_THRESHOLD = 0.48; // user-tuned: balances misses vs false blocks; history 0.5 -> 0.6 (false blocks) -> 0.55
+const NSFW_THRESHOLD = 0.48; // user-tuned sweet spot: NSFW sits just under 0.5 so borderline porn doesn't slip through; history 0.5 -> 0.6 (false blocks) -> 0.55 -> 0.48
 const NSFL_THRESHOLD = 0.55; // user-tuned: balances misses vs false blocks; history 0.5 -> 0.6 (false blocks) -> 0.55
 // The one verdict rule, shared by every block site (image URLs, video
 // frames, video posters). NSFL (extreme) blocks on its threshold; NSFW
@@ -83,67 +83,100 @@ function watch(img) {
   armSrcObserver(img);
 
   if (isClassifiableUrl(src)) {
-    handleImg(img);
+    handleImg(img); // keeps the src observer armed only for a data: payload
     // A small data: src (sent to offscreen, or size-gated like a 1x1
     // placeholder that never reaches the model) may be swapped for the real
-    // src later — arm the src observer so the swap is re-processed. The
+    // src later — keep the observer armed so the swap is re-processed. The
     // >DATA_URL_MAX case classifies nothing (consider() marks it done), so
     // it gets no watcher.
     if (src.startsWith("data:") && src.length <= DATA_URL_MAX) {
       img.dataset.nsfwSwapWatch = "1";
-      armSrcObserver(img);
     }
     return;
   }
 
   // No classifiable src yet: lazy-load (empty src, a data: placeholder that
   // gets swapped in later, SPA hydration), or SVG. Don't give up — wait for a
-  // classifiable src to appear, then process it. Arm the observer FIRST so
-  // any src change (even immediate) is caught before the guard is set —
-  // previously the guard came first, so a src arriving later was missed
-  // forever on that page.
+  // classifiable src to appear, then process it. The observer was armed
+  // above, BEFORE this guard is set, so even a src that lands immediately is
+  // caught (previously the guard came first, so a src arriving later was
+  // missed forever on that page).
   if (img.dataset.nsfwWatch === "waiting") return;
-  armSrcObserver(img);
   img.dataset.nsfwWatch = "waiting";
 }
 
 // The src-attribute observer, serving two states:
 //  - "waiting": a classifiable src finally arrived -> handleImg; a data:
 //    placeholder stays watched (it may still swap for the real src), a real
-//    src disconnects the observer.
+//    src disarms the observer.
 //  - "nsfwSwapWatch": the element was processed with a small data:
 //    placeholder; when a non-data: src replaces it, re-route it (routeImg:
 //    a GIF now goes to the frame sampler). Still data: or empty -> still a
 //    placeholder, do nothing.
+//
+// One armed observer per element, tracked in a WeakMap (not a dataset flag):
+// handleImg() disarms it for final srcs so ordinary images don't each carry
+// an idle MutationObserver forever, and a later swap path can re-arm it.
+const srcObservers = new WeakMap(); // img -> its armed src-attribute observer
+
+function disarmSrcObserver(img) {
+  const srcMo = srcObservers.get(img);
+  if (srcMo) {
+    srcMo.disconnect();
+    srcObservers.delete(img);
+  }
+}
+
 function armSrcObserver(img) {
-  if (img.dataset.nsfwArmSrc === "1") return;
-  img.dataset.nsfwArmSrc = "1";
+  if (srcObservers.has(img)) return;
   const srcMo = new MutationObserver(() => {
-    const u = img.currentSrc || img.src;
-    if (img.dataset.nsfwWatch === "waiting") {
-      if (isClassifiableUrl(u)) {
-        if (u.startsWith("data:") && u.length <= DATA_URL_MAX) img.dataset.nsfwSwapWatch = "1";
-        else srcMo.disconnect();
-        handleImg(img); // sets nsfwWatch to "done"
+    // This callback runs BEFORE the browser's update-the-image-data
+    // microtask, so img.currentSrc is still the OLD value here (empty for a
+    // lazy placeholder, or the data: URL a real src is replacing). Decide
+    // from the raw attributes (always fresh) whether a source may have
+    // arrived, then settle after a microtask and once more on the next
+    // frame — by then currentSrc reflects the new source. Both passes are
+    // idempotent: the dataset guards make a second decision a no-op.
+    const SRC_ATTRS = ["src", "srcset", "data-src", "data-srcset", "data-lazy-src", "data-lazy-srcset"];
+    if (!SRC_ATTRS.some((a) => img.getAttribute(a))) return;
+    const settle = () => {
+      if (!img.isConnected) return;
+      const u = img.currentSrc || img.src;
+      if (img.dataset.nsfwWatch === "waiting") {
+        if (isClassifiableUrl(u)) {
+          if (u.startsWith("data:") && u.length <= DATA_URL_MAX) img.dataset.nsfwSwapWatch = "1";
+          else disarmSrcObserver(img);
+          handleImg(img); // sets nsfwWatch to "done"
+        }
+        return; // nothing classifiable yet — a later mutation re-settles
       }
-      return;
-    }
-    if (img.dataset.nsfwSwapWatch === "1" && u && !u.startsWith("data:")) {
-      delete img.dataset.nsfwSwapWatch;
-      delete img.dataset.nsfwWatch; // "done" would block re-entry into watch()
-      delete img.dataset.nsfwArmSrc;
-      srcMo.disconnect();
-      routeImg(img);
-    }
+      if (img.dataset.nsfwSwapWatch === "1" && u && !u.startsWith("data:")) {
+        delete img.dataset.nsfwSwapWatch;
+        delete img.dataset.nsfwWatch; // "done" would block re-entry into watch()
+        disarmSrcObserver(img);
+        routeImg(img);
+      }
+    };
+    queueMicrotask(settle);
+    requestAnimationFrame(settle);
   });
   srcMo.observe(img, {
     attributeFilter: ["src", "srcset", "data-src", "data-srcset", "data-lazy-src", "data-lazy-srcset"],
   });
+  srcObservers.set(img, srcMo);
 }
 
 function handleImg(img) {
   if (img.dataset.nsfwWatch === "done") return;
   img.dataset.nsfwWatch = "done";
+
+  // The src observer exists to catch lazy-load swaps. A data: payload may
+  // still be swapped for the real src (keep it armed); any other src is
+  // final — release it so normal images don't carry an idle observer.
+  const src = img.currentSrc || img.src;
+  if (!(src && src.startsWith("data:") && src.length <= DATA_URL_MAX)) {
+    disarmSrcObserver(img);
+  }
 
   // Pre-blur before first paint: unknown size, or big enough to matter.
   const { w, h, known } = declaredSize(img);
@@ -271,6 +304,7 @@ function consider(img) {
   } catch (e) {
     // sendMessage throws synchronously when the context is invalidated
     contextValid();
+    revealMedia(img); // terminal path: never leave the fail-closed blur on
   }
 }
 
@@ -521,10 +555,15 @@ function stopSampling(el) {
     clearInterval(Number(el.dataset.nsfwSampleTimer));
     delete el.dataset.nsfwSampleTimer;
   }
-  if (el.dataset.nsfwSampleReq && activeSamples.delete(el.dataset.nsfwSampleReq)) {
-    delete el.dataset.nsfwSampleReq;
-    pumpSamples();
-  }
+  // Clear the in-flight marker unconditionally. For a QUEUED (not yet sent)
+  // job the reqId is not in activeSamples, so a conditional delete left the
+  // marker on the element forever — sampleEligible() then rejected it
+  // permanently after it re-entered the viewport. An in-flight response is
+  // dropped anyway by send()'s superseded-marker check, so in-flight
+  // behavior is unchanged.
+  const wasInFlight = !!el.dataset.nsfwSampleReq && activeSamples.delete(el.dataset.nsfwSampleReq);
+  delete el.dataset.nsfwSampleReq;
+  if (wasInFlight) pumpSamples();
   const qi = sampleQueue.findIndex((q) => q.el === el);
   if (qi !== -1) sampleQueue.splice(qi, 1);
 }
@@ -538,51 +577,76 @@ function sampleEligible(el) {
   return true;
 }
 
+// One-shot current-frame capture for a PAUSED video with no classifiable
+// poster. Called from startSampling (discovery, canplay, pause) — and from
+// the sampler tick as a safety net — so a video whose frame only becomes
+// decodable AFTER discovery (or that pauses mid-playback) still gets its
+// current frame classified once.
+function oneShotPausedFrame(el) {
+  if (el.readyState < 2) return;                // no decodable frame yet — canplay/tick retries
+  if (el.dataset.nsfwPosterReq) return;         // the poster path is classifying
+  if (el.dataset.nsfwPausedFrame) return;       // one-shot already done
+  if (el.poster && isClassifiableUrl(el.poster)) return; // poster owns the unplayed signal
+  try {
+    const dataUrl = drawFrame(el);
+    const reqId = "f" + ++reqCounter;
+    el.dataset.nsfwSampleReq = reqId;
+    el.dataset.nsfwPausedFrame = "1";
+    sendSample({
+      type: "CLASSIFY_FRAME",
+      reqId,
+      videoId: el.id || reqId,
+      kind: "video",
+      dataUrl,
+      ts: Math.round(performance.now()),
+    }, el, reqId, () => { delete el.dataset.nsfwSampleReq; });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "SecurityError") {
+      el.dataset.nsfwUnclassifiable = "1"; // cross-origin tainted
+      console.debug("[pornblock] unclassifiable: cross-origin tainted <video>, leaving visible");
+      revealMedia(el);
+      stopSampling(el);
+    } else {
+      console.warn("[pornblock] frame capture failed:", e?.message || e);
+    }
+  }
+}
+
 function startSampling(el) {
   if (!sampleEligible(el)) return;
   if (el.dataset.nsfwSampleTimer) return;
   const r = el.getBoundingClientRect();
-  if (Math.max(r.width, r.height) < MIN_W) return;
-  // Gate the paused one-shot with viewport proximity: only run when near.
-  // If not near: skip one-shot, let the interval tick handle it when near.
-  const near = r.top < innerHeight + PROXIMITY && r.bottom > -PROXIMITY &&
-               r.left < innerWidth + PROXIMITY && r.right > -PROXIMITY;
-  if (el.tagName === "VIDEO" && el.paused && el.readyState >= 2) {
-    if (!near) return; // not near yet — mediaIo will re-trigger startSampling; interval ticks skip paused anyway
-    // one-shot paused frame below (already inside near branch)
-    if (el.dataset.nsfwPosterReq) return;
-    if (el.dataset.nsfwPausedFrame) return;
-    if (el.poster && isClassifiableUrl(el.poster)) return;
-    try {
-      const dataUrl = drawFrame(el);
-      const reqId = "f" + ++reqCounter;
-      el.dataset.nsfwSampleReq = reqId;
-      el.dataset.nsfwPausedFrame = "1";
-      sendSample({
-        type: "CLASSIFY_FRAME",
-        reqId,
-        videoId: el.id || reqId,
-        kind: "video",
-        dataUrl,
-        ts: Math.round(performance.now()),
-      }, el, reqId, () => { delete el.dataset.nsfwSampleReq; });
-    } catch (e) {
-      if (e instanceof DOMException && e.name === "SecurityError") {
-        el.dataset.nsfwUnclassifiable = "1"; // cross-origin tainted
-        console.debug("[pornblock] unclassifiable: cross-origin tainted <video>, leaving visible");
-        revealMedia(el);
-        stopSampling(el);
-      } else {
-        console.warn("[pornblock] frame capture failed:", e?.message || e);
-      }
+  if (Math.max(r.width, r.height) < MIN_W) {
+    // Tiny on screen: nothing worth sampling. An animated <img> was given
+    // the fail-closed pending blur by watchMedia() — release it here, or
+    // that blur could never be removed (the sampler is that element's only
+    // classification path; consider() never runs on the animated route).
+    // Videos/canvases are not pre-blurred on this path, so a plain skip is
+    // correct for them.
+    if (el.tagName === "IMG") {
+      revealMedia(el);
+      if (!el.dataset.nsfwClassified) el.dataset.nsfwClassified = el.currentSrc || el.src;
     }
     return;
+  }
+  // Gate the paused one-shot with viewport proximity: only run when near.
+  // If not near: mediaIo re-triggers startSampling on scroll, and the
+  // canplay listener re-runs it when a frame becomes decodable.
+  const near = r.top < innerHeight + PROXIMITY && r.bottom > -PROXIMITY &&
+               r.left < innerWidth + PROXIMITY && r.right > -PROXIMITY;
+  if (el.tagName === "VIDEO" && el.paused) {
+    if (near) oneShotPausedFrame(el);
+    return; // paused: no interval — canplay / mediaIo / the pause handler re-trigger
   }
   el.dataset.nsfwSampleTimer = String(setInterval(() => {
     if (!el.isConnected) { stopSampling(el); return; } // removed from the page
     if (el.dataset.nsfwOccluded) { stopSampling(el); return; }
     if (!sampleEligible(el)) return; // unclassifiable / in flight — tick skipped
-    if (el.tagName === "VIDEO" && (el.paused || el.readyState < 2)) return; // paused: tick skipped
+    if (el.tagName === "VIDEO" && el.paused) {
+      oneShotPausedFrame(el); // safety net: capture the current frame once
+      return;
+    }
+    if (el.tagName === "VIDEO" && el.readyState < 2) return; // playing but no decodable frame yet
     const kind = el.tagName === "VIDEO" ? "video" : "gif";
     const ts = kind === "gif"
       ? GIF_TIMESTAMPS_MS[(Number(el.dataset.nsfwGifTick) || 0) % GIF_TIMESTAMPS_MS.length]
@@ -645,10 +709,16 @@ function startSampling(el) {
   }, FRAME_CADENCE_MS));
 }
 
+// Capture a frame at ≤2048px on the longest side (same cap as the blob/bg
+// capture paths) — a 4K source would otherwise turn into a multi-MB JPEG
+// dataURL on every 3s tick.
 function drawFrame(video) {
+  const w = video.videoWidth || video.clientWidth || MIN_W;
+  const h = video.videoHeight || video.clientHeight || MIN_H;
+  const scale = Math.min(1, 2048 / Math.max(w, h));
   const c = document.createElement("canvas");
-  c.width = video.videoWidth || video.clientWidth || MIN_W;
-  c.height = video.videoHeight || video.clientHeight || MIN_H;
+  c.width = Math.max(1, Math.round(w * scale));
+  c.height = Math.max(1, Math.round(h * scale));
   c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
   return c.toDataURL("image/jpeg", 0.8); // throws SecurityError on a tainted canvas
 }
@@ -710,6 +780,29 @@ function watchCanvas(el) {
   startCanvasSampling(el);
 }
 
+// Tiny FNV-style string hash for static-frame dedup keys. A collision only
+// skips one tick (the next differing frame hashes differently), so a
+// cryptographic hash isn't needed here.
+function strHash(s) {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return String(h);
+}
+
+// Capture a canvas at ≤2048px on the longest side (same cap as drawFrame and
+// the blob/bg paths) and return the JPEG dataURL. Throws SecurityError on a
+// tainted canvas.
+function captureCanvas(el) {
+  const w = el.width || MIN_W;
+  const h = el.height || MIN_H;
+  const scale = Math.min(1, 2048 / Math.max(w, h));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(w * scale));
+  c.height = Math.max(1, Math.round(h * scale));
+  c.getContext("2d").drawImage(el, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.85);
+}
+
 function startCanvasSampling(el) {
   if (!sampleEligible(el)) return;
   if (el.dataset.nsfwSampleTimer) return;
@@ -722,7 +815,7 @@ function startCanvasSampling(el) {
     // classifies SFW - best-effort, no false block, may miss).
     let dataUrl;
     try {
-      dataUrl = el.toDataURL("image/jpeg", 0.85);
+      dataUrl = captureCanvas(el);
     } catch (e) {
       if (e instanceof DOMException && e.name === "SecurityError") {
         el.dataset.nsfwUnclassifiable = "1"; // leave visible, never retry
@@ -735,8 +828,11 @@ function startCanvasSampling(el) {
       return;
     }
     // Static-dedup: an unchanged canvas must not spam inference every tick.
-    if (el.dataset.nsfwCanvasLast === dataUrl) return;
-    el.dataset.nsfwCanvasLast = dataUrl;
+    // Store a short hash, not the dataURL itself — a multi-MB value would
+    // bloat the element (dataset values serialize into the DOM).
+    const h = strHash(dataUrl);
+    if (el.dataset.nsfwCanvasLast === h) return;
+    el.dataset.nsfwCanvasLast = h;
     const reqId = "f" + ++reqCounter;
     el.dataset.nsfwSampleReq = reqId;
     sendSample({
@@ -825,7 +921,10 @@ function sendSample(msg, el, reqId, onDone) {
 function pumpSamples() {
   while (activeSamples.size < MAX_ACTIVE_SAMPLES && sampleQueue.length > 0) {
     const job = sampleQueue.shift();
-    if (!job.el.isConnected || job.el.dataset.nsfwOccluded || job.el.dataset.nsfwUnclassifiable) continue;
+    if (!job.el.isConnected || job.el.dataset.nsfwOccluded || job.el.dataset.nsfwUnclassifiable) {
+      job.complete(); // terminal element: run the onDone bookkeeping, don't drop silently
+      continue;
+    }
     activeSamples.add(job.reqId);
     job.send();
   }
@@ -917,7 +1016,12 @@ function watchMedia(el) {
     el.classList.add("nsfw-mvp-pending"); // blur while undetermined, like images
   }
   el.addEventListener("play", () => startSampling(el));
-  el.addEventListener("pause", () => stopSampling(el));
+  // Pause: stop the playing cadence, then re-arm so the one-shot current-
+  // frame capture runs for the paused state (near-viewport only).
+  el.addEventListener("pause", () => { stopSampling(el); startSampling(el); });
+  // A paused video's frame may only become decodable after discovery —
+  // retry the one-shot when it does.
+  el.addEventListener("canplay", () => startSampling(el));
   el.addEventListener("ended", () => stopSampling(el));
   mediaIo.observe(el);
   if (el.tagName === "VIDEO") watchPoster(el); // NSFW posters block even unplayed
@@ -1022,6 +1126,8 @@ function extractBgUrls(bg) {
 
 function watchBgEl(el) {
   if (el.dataset.nsfwBgWatch) return;
+  // getComputedStyle + getBoundingClientRect force style/layout — this runs
+  // once per discovered element; the guard above makes re-sweeps cheap.
   const bg = getComputedStyle(el).backgroundImage;
   if (bg === "none") return; // nothing to do; stay unguarded so a later re-sweep is still cheap
   const rect = el.getBoundingClientRect();
