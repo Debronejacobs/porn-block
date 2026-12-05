@@ -67,12 +67,35 @@ function declaredSize(img) {
 }
 
 function watch(img) {
-  if (img.dataset.nsfwWatch) return;
-  img.dataset.nsfwWatch = "1";
+  if (img.dataset.nsfwWatch === "done") return;
 
-  const url = img.currentSrc || img.src;
-  if (!url || url.startsWith("data:")) return; // never touch inline images
-  if (!isClassifiableUrl(url)) return; // SVG, etc. — leave visible, never classify
+  // A real, classifiable src is present — process it now.
+  if (isClassifiableUrl(img.currentSrc || img.src)) {
+    handleImg(img);
+    return;
+  }
+
+  // No classifiable src yet: lazy-load (empty src, data: placeholder swapped
+  // in later, SPA hydration), or SVG. Don't give up — wait for a real src to
+  // appear, then process it. Previously this set the guard and returned, so a
+  // src that arrived later was missed forever on that page.
+  if (img.dataset.nsfwWatch === "waiting") return;
+  img.dataset.nsfwWatch = "waiting";
+  const srcMo = new MutationObserver(() => {
+    if (img.dataset.nsfwWatch !== "waiting") return;
+    if (isClassifiableUrl(img.currentSrc || img.src)) {
+      srcMo.disconnect();
+      handleImg(img); // sets nsfwWatch to "done"
+    }
+  });
+  srcMo.observe(img, {
+    attributeFilter: ["src", "srcset", "data-src", "data-srcset", "data-lazy-src", "data-lazy-srcset"],
+  });
+}
+
+function handleImg(img) {
+  if (img.dataset.nsfwWatch === "done") return;
+  img.dataset.nsfwWatch = "done";
 
   // Pre-blur before first paint: unknown size, or big enough to matter.
   const { w, h, known } = declaredSize(img);
@@ -326,6 +349,7 @@ function revealAll() {
   for (const el of mediaWatchers) {
     stopSampling(el);
     delete el.dataset.nsfwUnclassifiable;
+    delete el.dataset.nsfwPosterWait;
   }
 }
 
@@ -567,15 +591,36 @@ const mediaIo = new IntersectionObserver((entries) => {
   }
 }, { rootMargin: PROXIMITY + "px" });
 
-// A <video>'s poster is often an NSFW preview image shown while the video
-// hasn't played — and cross-origin <video> sources taint the canvas, so
-// frame sampling can't classify them at all. The poster is a plain image
-// URL: classify it through the offscreen fetch path (no canvas, cross-origin
-// OK). NSFW poster => full-block the video immediately, without waiting for
-// it to play.
+// A <video>'s poster is often an NSFW preview shown while the video hasn't
+// played — and cross-origin <video> sources taint the canvas, so frame
+// sampling can't classify them at all. The poster is a plain image URL:
+// classify it through the offscreen fetch path (no canvas, cross-origin OK).
+// NSFW poster => block the video immediately, without waiting for it to
+// play. Posters are often set AFTER the element is inserted (lazy players),
+// so if there isn't one yet we wait for it rather than giving up.
 function watchPoster(video) {
   const url = video.poster;
-  if (!url || !isClassifiableUrl(url)) return;
+  if (isClassifiableUrl(url)) {
+    classifyPoster(video, url);
+    return;
+  }
+  if (video.dataset.nsfwPosterWait) return; // already waiting for a poster
+  video.dataset.nsfwPosterWait = "1";
+  const posterMo = new MutationObserver(() => {
+    if (video.dataset.nsfwPosterWait !== "1") return;
+    const u = video.poster;
+    if (isClassifiableUrl(u)) {
+      delete video.dataset.nsfwPosterWait;
+      posterMo.disconnect();
+      classifyPoster(video, u);
+    }
+  });
+  posterMo.observe(video, { attributeFilter: ["poster", "src"] });
+}
+
+// Classify a concrete poster URL (offscreen fetch path) and block the video
+// on a NSFW/NSFL verdict.
+function classifyPoster(video, url) {
   if (video.dataset.nsfwPosterReq) return;
   video.classList.add("nsfw-mvp-pending"); // fail-closed: blur until verdict
   const reqId = "p" + ++reqCounter;
@@ -590,7 +635,6 @@ function watchPoster(video) {
           video.classList.remove("nsfw-mvp-pending");
           return;
         }
-        const [nsfl, nsfw] = res.probs;
         const verdict = verdictFromProbs(res.probs);
         console.log("[pornblock]", verdict || "SFW", res.ms + "ms", "poster", url);
         if (verdict && enabled) blockMedia(video, verdict);
