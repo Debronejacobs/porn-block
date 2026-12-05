@@ -7,7 +7,7 @@
 const MIN_W = 100;
 const MIN_H = 100;
 const PREBLUR_MIN = 100;
-const NSFW_THRESHOLD = 0.55; // user-tuned: balances misses vs false blocks; history 0.5 -> 0.6 (false blocks) -> 0.55
+const NSFW_THRESHOLD = 0.48; // user-tuned: balances misses vs false blocks; history 0.5 -> 0.6 (false blocks) -> 0.55
 const NSFL_THRESHOLD = 0.55; // user-tuned: balances misses vs false blocks; history 0.5 -> 0.6 (false blocks) -> 0.55
 // The one verdict rule, shared by every block site (image URLs, video
 // frames, video posters). NSFL (extreme) blocks on its threshold; NSFW
