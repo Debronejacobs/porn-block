@@ -145,6 +145,9 @@ function consider(img) {
 
   const url = img.currentSrc || img.src;
   if (!url || url.startsWith("data:")) return;
+  // blob: urls are owned by the in-page capture path (watchBlobImg): the
+  // offscreen document can't fetch page-scoped blobs, so never send them there.
+  if (url.startsWith("blob:")) return;
   if (img.dataset.nsfwClassified === url) return;
   if (!isClassifiableUrl(url)) return;
 
@@ -415,11 +418,18 @@ function checkShadowRoot(el) {
 }
 
 function routeImg(img) {
+  const url = img.currentSrc || img.src;
+  // In-page generated (canvas.toBlob / ImageBitmap / MediaRecorder). The
+  // offscreen document can't fetch page-scoped blob: URLs, so route it to
+  // the in-page capture path instead of the offscreen URL classifier.
+  if (url && url.startsWith("blob:")) {
+    watchBlobImg(img);
+    return;
+  }
   // Animated media (GIF / WebP / APNG) is sampled frame-by-frame by the media
   // sampler; static images keep the existing URL-classification path.
   // Extensionless / content-type-only animated GIFs can't be detected from the
   // URL - they fall through to the static path and classify frame 1 (best effort).
-  const url = img.currentSrc || img.src;
   if (url && !url.startsWith("data:") && ANIMATED_RE.test(url)) watchMedia(img);
   else watch(img);
 }
@@ -462,6 +472,7 @@ function sampleEligible(el) {
   if (el.dataset.nsfwOccluded) return false;         // already darkened — done
   if (el.dataset.nsfwUnclassifiable) return false;  // tainted / undecodable — leave visible
   if (el.dataset.nsfwSampleReq) return false;       // a sample is in flight
+  if (el.dataset.nsfwBlobWatch) return false;       // one-shot blob capture - never cadence-sample
   return true;
 }
 
@@ -754,6 +765,76 @@ function watchMedia(el) {
   mediaIo.observe(el);
   if (el.tagName === "VIDEO") watchPoster(el); // NSFW posters block even unplayed
   startSampling(el); // already playing + visible: start on the 3s cadence now
+}
+// One-shot in-page capture for <img src="blob:...">. Offscreen can't fetch
+// page-scoped blob: URLs, so the image itself is the decoder: wait for
+// decode(), draw to a canvas, ship the JPEG as CLASSIFY_FRAME. The in-page
+// canvas is untainted for same-origin content; cross-origin content baked
+// into a blob taints it -> toDataURL throws SecurityError -> unclassifiable,
+// leave visible. No timers, no re-sampling: a blob animated-GIF is captured
+// as ONE frame (acceptable) - that's why there is no nsfwSampleTimer.
+// mediaWatchers keeps revealAll()/rearmMedia() consistent with other media;
+// stopSampling on a no-timer element is a safe no-op here.
+async function watchBlobImg(img) {
+  if (img.dataset.nsfwBlobWatch) return;
+  img.dataset.nsfwBlobWatch = "1";
+  mediaWatchers.add(img);
+  img.classList.add("nsfw-mvp-pending"); // fail-closed until the verdict lands
+
+  let w = img.naturalWidth, h = img.naturalHeight;
+  try { await img.decode?.(); } catch {}
+  w = img.naturalWidth; h = img.naturalHeight;
+  // Undecodable or decorative-size: nothing to classify - leave visible.
+  if (w < MIN_W || h < MIN_H) {
+    revealMedia(img);
+    mediaWatchers.delete(img);
+    return;
+  }
+
+  // Cap the longest side at 2048px - downscale, don't upscale.
+  const maxSide = 2048;
+  const scale = Math.min(1, maxSide / Math.max(w, h));
+  const cw = Math.max(1, Math.round(w * scale));
+  const ch = Math.max(1, Math.round(h * scale));
+  const c = document.createElement("canvas");
+  c.width = cw;
+  c.height = ch;
+  const cx = c.getContext("2d");
+  let dataUrl;
+  try {
+    cx.drawImage(img, 0, 0, cw, ch);
+    dataUrl = c.toDataURL("image/jpeg", 0.8); // throws SecurityError if tainted
+  } catch (e) {
+    // ANY capture failure means "no pixels" - a tainted canvas (SecurityError)
+    // or a broken canvas API (getContext null, drawImage TypeError, ...).
+    // Either way: unclassifiable, leave visible. Never block on it and never
+    // reject - watchBlobImg runs fire-and-forget from routeImg.
+    img.dataset.nsfwUnclassifiable = "1";
+    revealMedia(img); // never block on a capture error - leave it visible
+    if (e instanceof DOMException && e.name === "SecurityError") {
+      console.debug("[pornblock] unclassifiable blob image (tainted), leaving visible:", img.currentSrc || img.src);
+    } else {
+      console.warn("[pornblock] blob image capture failed, leaving visible:", e?.message || e);
+    }
+    stopSampling(img);
+    return;
+  }
+
+  const reqId = "b" + ++reqCounter;
+  // In-flight marker (frame-sampler convention): sendSample() drops the
+  // message unless el.dataset.nsfwSampleReq === reqId; stopSampling()
+  // (revealAll / verdict branch) clears it and releases the activeSamples slot.
+  img.dataset.nsfwSampleReq = reqId;
+  sendSample({
+    type: "CLASSIFY_FRAME",
+    reqId,
+    videoId: img.id || reqId,
+    kind: "blobimg",
+    dataUrl,
+  }, img, reqId, () => { delete img.dataset.nsfwSampleReq; });
+  // Verdict handling lives in sendSample(): verdict -> occlude(img, verdict)
+  // (IMG branch), SFW -> pending removed, unclassifiable/failed ->
+  // revealMedia + stopSampling.
 }
 
 
