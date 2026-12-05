@@ -7,8 +7,8 @@
 const MIN_W = 100;
 const MIN_H = 100;
 const PREBLUR_MIN = 100;
-const NSFW_THRESHOLD = 0.5; // user-tuned: raised to stop false blocks
-const NSFL_THRESHOLD = 0.5;
+const NSFW_THRESHOLD = 0.55; // user-tuned: balances misses vs false blocks; history 0.5 -> 0.6 (false blocks) -> 0.55
+const NSFL_THRESHOLD = 0.55; // user-tuned: balances misses vs false blocks; history 0.5 -> 0.6 (false blocks) -> 0.55
 // The one verdict rule, shared by every block site (image URLs, video
 // frames, video posters). NSFL (extreme) blocks on its threshold; NSFW
 // (sexual/porn) blocks on its threshold; everything else is SFW. No
@@ -116,6 +116,8 @@ function watch(img) {
 //    a GIF now goes to the frame sampler). Still data: or empty -> still a
 //    placeholder, do nothing.
 function armSrcObserver(img) {
+  if (img.dataset.nsfwArmSrc === "1") return;
+  img.dataset.nsfwArmSrc = "1";
   const srcMo = new MutationObserver(() => {
     const u = img.currentSrc || img.src;
     if (img.dataset.nsfwWatch === "waiting") {
@@ -129,6 +131,7 @@ function armSrcObserver(img) {
     if (img.dataset.nsfwSwapWatch === "1" && u && !u.startsWith("data:")) {
       delete img.dataset.nsfwSwapWatch;
       delete img.dataset.nsfwWatch; // "done" would block re-entry into watch()
+      delete img.dataset.nsfwArmSrc;
       srcMo.disconnect();
       routeImg(img);
     }
@@ -211,7 +214,6 @@ function consider(img) {
     return;
   }
 
-  if (!isClassifiableUrl(url)) return;
 
   // data: payloads beyond DATA_URL_MAX aren't worth classifying: leave the
   // image visible (no evidence, no meter) and mark it classified so repeated
@@ -224,11 +226,14 @@ function consider(img) {
   }
 
   img.dataset.nsfwClassified = url;
+  // Skip URLs that already failed on this page (the 3× mapquest SVG spam)
+  if (failedUrls.has(url)) {
+    img.classList.remove("nsfw-mvp-pending");
+    return;
+  }
   img.classList.add("nsfw-mvp-pending");
 
   const reqId = "r" + ++reqCounter;
-  // Skip URLs that already failed on this page (the 3× mapquest SVG spam)
-  if (failedUrls.has(url)) return;
   try {
     chrome.runtime.sendMessage({ type: "CLASSIFY_URL", url, reqId })
       .then((res) => {
@@ -535,15 +540,16 @@ function sampleEligible(el) {
 
 function startSampling(el) {
   if (!sampleEligible(el)) return;
-  // Size gate: tiny media is decorative — leave visible, no model needed.
+  if (el.dataset.nsfwSampleTimer) return;
   const r = el.getBoundingClientRect();
-  if (r.width < MIN_W || r.height < MIN_H) return;
-  // Paused video with data loaded: classify the current frame immediately.
-  // Guard: poster video is handled by watchPoster/classifyPoster (poster owns unplayed signal).
-  // Guard: nsfwPausedFrame marker is idempotent — one-shot, no re-sampling.
-  // ReadyState transitions: if the video later plays, normal cadence takes over; pause
-  // event later with new data won't re-sample (idempotent marker).
+  if (Math.max(r.width, r.height) < MIN_W) return;
+  // Gate the paused one-shot with viewport proximity: only run when near.
+  // If not near: skip one-shot, let the interval tick handle it when near.
+  const near = r.top < innerHeight + PROXIMITY && r.bottom > -PROXIMITY &&
+               r.left < innerWidth + PROXIMITY && r.right > -PROXIMITY;
   if (el.tagName === "VIDEO" && el.paused && el.readyState >= 2) {
+    if (!near) return; // not near yet — mediaIo will re-trigger startSampling; interval ticks skip paused anyway
+    // one-shot paused frame below (already inside near branch)
     if (el.dataset.nsfwPosterReq) return;
     if (el.dataset.nsfwPausedFrame) return;
     if (el.poster && isClassifiableUrl(el.poster)) return;
@@ -936,7 +942,7 @@ async function watchBlobImg(img) {
   try { await img.decode?.(); } catch {}
   w = img.naturalWidth; h = img.naturalHeight;
   // Undecodable or decorative-size: nothing to classify - leave visible.
-  if (w < MIN_W || h < MIN_H) {
+  if (Math.max(w, h) < MIN_W) {
     revealMedia(img);
     mediaWatchers.delete(img);
     return;
