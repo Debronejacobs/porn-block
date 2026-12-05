@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "PornBlock",
+  "version": "0.2.0",
+  "description": "Local-only NSFW blocker: porn-specific domain blocking plus on-device image classification. No data leaves your machine.",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "offscreen",
+    "storage",
+    "alarms",
+    "declarativeNetRequest"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": { 
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [{
+    "matches": ["<all_urls>"],
+    "js": ["content.js"],
+    "css": ["content.css"],
+    "run_at": "document_start",
+    "all_frames": true
+  }],
+  "action": { 
+    "default_popup": "popup.html" 
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "web_accessible_resources": [{
+    "resources": ["vendor/*", "blocked.html"],
+    "matches": ["<all_urls>"]
+  }],
+  "declarative_net_request": {
+    "rule_resources": [
+      { "id": "porn-1", "enabled": true, "path": "rules/porn-1.json" },
+      { "id": "porn-2", "enabled": true, "path": "rules/porn-2.json" },
+      { "id": "porn-3", "enabled": true, "path": "rules/porn-3.json" },
+      { "id": "porn-4", "enabled": true, "path": "rules/porn-4.json" }
+    ]
+  }
+}

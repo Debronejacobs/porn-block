@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><script>window.huggingface={variables:{"SPACE_CREATOR_USER_ID":"6345f044a8c2ff9f137a54f9"}};</script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Image Safety Classifier — Browser Demo</title>
+    <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/ort.min.js"></script>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #f5f5f5;
+            color: #333;
+            display: flex;
+            justify-content: center;
+            padding: 2rem 1rem;
+        }
+        .container {
+            max-width: 600px;
+            width: 100%;
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 2px 12px rgba(0,0,0,0.08);
+            padding: 2rem;
+        }
+        h1 { font-size: 1.5rem; margin-bottom: 0.25rem; }
+        .subtitle {
+            color: #666;
+            font-size: 0.9rem;
+            margin-bottom: 1.5rem;
+            line-height: 1.4;
+        }
+        .drop-zone {
+            border: 2px dashed #ccc;
+            border-radius: 8px;
+            padding: 2rem;
+            text-align: center;
+            cursor: pointer;
+            transition: border-color 0.2s, background 0.2s;
+            margin-bottom: 1rem;
+        }
+        .drop-zone:hover, .drop-zone.drag-over {
+            border-color: #0072B2;
+            background: #f0f7ff;
+        }
+        .drop-zone img {
+            max-width: 100%;
+            max-height: 300px;
+            border-radius: 4px;
+        }
+        .drop-zone p { color: #888; }
+        input[type="file"] { display: none; }
+        #status {
+            text-align: center;
+            padding: 0.5rem;
+            color: #666;
+            font-size: 0.85rem;
+        }
+        .results {
+            margin-top: 1rem;
+            display: none;
+        }
+        .result-bar {
+            display: flex;
+            align-items: center;
+            margin-bottom: 0.75rem;
+        }
+        .result-label {
+            width: 50px;
+            font-weight: 600;
+            font-size: 0.9rem;
+        }
+        .bar-container {
+            flex: 1;
+            height: 28px;
+            background: #eee;
+            border-radius: 4px;
+            overflow: hidden;
+            margin: 0 0.75rem;
+        }
+        .bar-fill {
+            height: 100%;
+            border-radius: 4px;
+            transition: width 0.4s ease;
+        }
+        .bar-fill.sfw { background: #009E73; }
+        .bar-fill.nsfw { background: #D55E00; }
+        .bar-fill.nsfl { background: #0072B2; }
+        .result-pct {
+            width: 55px;
+            text-align: right;
+            font-size: 0.9rem;
+            font-weight: 600;
+        }
+        .prediction {
+            text-align: center;
+            font-size: 1.1rem;
+            font-weight: 700;
+            margin-top: 0.5rem;
+            padding: 0.5rem;
+            border-radius: 6px;
+        }
+        .prediction.sfw { background: #e6f5f0; color: #009E73; }
+        .prediction.nsfw { background: #fde8e0; color: #D55E00; }
+        .prediction.nsfl { background: #e0f0fa; color: #0072B2; }
+        .privacy-note {
+            margin-top: 1.5rem;
+            padding: 0.75rem;
+            background: #f0f7ff;
+            border-radius: 6px;
+            font-size: 0.8rem;
+            color: #555;
+            text-align: center;
+        }
+        .time-note {
+            text-align: center;
+            font-size: 0.8rem;
+            color: #888;
+            margin-top: 0.5rem;
+        }
+    </style>
+<meta property="og:title" content="Image Safety Web Edge"><meta property="og:description" content="Local image safety classification running in browser"><meta property="og:image" content="https://cdn-thumbnails.huggingface.co/social-thumbnails/spaces/OwenElliott/image-safety-web-edge.png"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="https://cdn-thumbnails.huggingface.co/social-thumbnails/spaces/OwenElliott/image-safety-web-edge.png"></head>
+<body>
+<div class="container">
+    <h1>Image Safety Classifier</h1>
+    <p class="subtitle">
+        Runs entirely in your browser using
+        <a href="https://huggingface.co/OwenElliott/image-safety-classifier-xs">image-safety-classifier-xs</a>
+        via ONNX Runtime Web. No images are uploaded to any server.
+    </p>
+
+    <div class="drop-zone" id="dropZone">
+        <p>Drop an image here or click to upload</p>
+    </div>
+    <input type="file" id="fileInput" accept="image/*">
+    <div id="status"></div>
+
+    <div class="results" id="results">
+        <div class="result-bar">
+            <span class="result-label">SFW</span>
+            <div class="bar-container"><div class="bar-fill sfw" id="barSfw"></div></div>
+            <span class="result-pct" id="pctSfw">0%</span>
+        </div>
+        <div class="result-bar">
+            <span class="result-label">NSFW</span>
+            <div class="bar-container"><div class="bar-fill nsfw" id="barNsfw"></div></div>
+            <span class="result-pct" id="pctNsfw">0%</span>
+        </div>
+        <div class="result-bar">
+            <span class="result-label">NSFL</span>
+            <div class="bar-container"><div class="bar-fill nsfl" id="barNsfl"></div></div>
+            <span class="result-pct" id="pctNsfl">0%</span>
+        </div>
+        <div class="prediction" id="prediction"></div>
+        <div class="time-note" id="timeNote"></div>
+    </div>
+
+    <div class="privacy-note">
+        Your images never leave your device. The model runs locally in your browser using WebAssembly/WebGL.
+    </div>
+</div>
+
+<script>
+const MODEL_URL = "https://huggingface.co/OwenElliott/image-safety-classifier-xs/resolve/main/onnx/image-safety-classifier-xs.onnx";
+const CLASS_NAMES = ["NSFL", "NSFW", "SFW"];
+const INPUT_SIZE = 224;
+
+let session = null;
+
+const dropZone = document.getElementById("dropZone");
+const fileInput = document.getElementById("fileInput");
+const statusEl = document.getElementById("status");
+const resultsEl = document.getElementById("results");
+
+// Load model on page load
+async function loadModel() {
+    statusEl.textContent = "Loading model...";
+    try {
+        const response = await fetch(MODEL_URL);
+        const buffer = await response.arrayBuffer();
+        session = await ort.InferenceSession.create(buffer, {
+            executionProviders: ["webgl", "wasm"],
+        });
+        statusEl.textContent = "Model loaded. Upload an image to classify.";
+    } catch (e) {
+        statusEl.textContent = "Failed to load model: " + e.message;
+        console.error(e);
+    }
+}
+loadModel();
+
+// Drag and drop
+dropZone.addEventListener("click", () => fileInput.click());
+dropZone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    dropZone.classList.add("drag-over");
+});
+dropZone.addEventListener("dragleave", () => dropZone.classList.remove("drag-over"));
+dropZone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropZone.classList.remove("drag-over");
+    if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener("change", () => {
+    if (fileInput.files.length) handleFile(fileInput.files[0]);
+});
+
+function handleFile(file) {
+    if (!file.type.startsWith("image/")) {
+        statusEl.textContent = "Please upload an image file.";
+        return;
+    }
+    const reader = new FileReader();
+    reader.onload = (e) => {
+        // Show preview
+        dropZone.innerHTML = `<img src="${e.target.result}" alt="preview">`;
+        classify(e.target.result);
+    };
+    reader.readAsDataURL(file);
+}
+
+async function classify(dataUrl) {
+    if (!session) {
+        statusEl.textContent = "Model still loading, please wait...";
+        return;
+    }
+    statusEl.textContent = "Classifying...";
+
+    const img = new Image();
+    img.onload = async () => {
+        try {
+            const tensor = preprocessImage(img);
+            const start = performance.now();
+            const output = await session.run({ image: tensor });
+            const elapsed = (performance.now() - start).toFixed(0);
+            const probs = output.probabilities.data;
+            displayResults(probs, elapsed);
+        } catch (e) {
+            statusEl.textContent = "Error during classification: " + e.message;
+            console.error(e);
+        }
+    };
+    img.src = dataUrl;
+}
+
+function preprocessImage(img) {
+    // Draw image resized to 224x224
+    const canvas = document.createElement("canvas");
+    canvas.width = INPUT_SIZE;
+    canvas.height = INPUT_SIZE;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0, INPUT_SIZE, INPUT_SIZE);
+
+    const imageData = ctx.getImageData(0, 0, INPUT_SIZE, INPUT_SIZE);
+    const { data } = imageData;
+
+    // Convert to [1, 3, 224, 224] float32 in 0-255 range
+    const float32 = new Float32Array(1 * 3 * INPUT_SIZE * INPUT_SIZE);
+    for (let i = 0; i < INPUT_SIZE * INPUT_SIZE; i++) {
+        float32[i]                             = data[i * 4];     // R
+        float32[INPUT_SIZE * INPUT_SIZE + i]     = data[i * 4 + 1]; // G
+        float32[2 * INPUT_SIZE * INPUT_SIZE + i] = data[i * 4 + 2]; // B
+    }
+
+    return new ort.Tensor("float32", float32, [1, 3, INPUT_SIZE, INPUT_SIZE]);
+}
+
+function displayResults(probs, elapsed) {
+    statusEl.textContent = "";
+    resultsEl.style.display = "block";
+
+    // probs order: [NSFL, NSFW, SFW]
+    const nsfl = probs[0], nsfw = probs[1], sfw = probs[2];
+
+    document.getElementById("barSfw").style.width = (sfw * 100) + "%";
+    document.getElementById("pctSfw").textContent = (sfw * 100).toFixed(1) + "%";
+    document.getElementById("barNsfw").style.width = (nsfw * 100) + "%";
+    document.getElementById("pctNsfw").textContent = (nsfw * 100).toFixed(1) + "%";
+    document.getElementById("barNsfl").style.width = (nsfl * 100) + "%";
+    document.getElementById("pctNsfl").textContent = (nsfl * 100).toFixed(1) + "%";
+
+    const maxIdx = probs.indexOf(Math.max(...probs));
+    const predName = CLASS_NAMES[maxIdx];
+    const predEl = document.getElementById("prediction");
+    predEl.textContent = `Prediction: ${predName}`;
+    predEl.className = "prediction " + predName.toLowerCase();
+
+    document.getElementById("timeNote").textContent = `Inference: ${elapsed}ms`;
+}
+</script>
+</body>
+</html>

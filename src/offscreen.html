@@ -1,0 +1,17 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <!-- Cross-origin isolation so ORT wasm can spin worker threads
+         (SharedArrayBuffer). COEP is "credentialless" NOT "require-corp":
+         require-corp would block the cross-origin image fetches that
+         classifyUrl() performs. COOP "same-origin" keeps the doc isolated. -->
+    <meta http-equiv="Cross-Origin-Opener-Policy" content="same-origin">
+    <meta http-equiv="Cross-Origin-Embedder-Policy" content="credentialless">
+    <title>pornblock offscreen</title>
+    <script src="vendor/ort.min.js"></script>
+  </head>
+  <body>
+    <script src="offscreen.js"></script>
+  </body>
+</html>

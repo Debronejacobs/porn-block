@@ -1,0 +1,19 @@
+# Dependencies (regeneratable via `bun install`)
+node_modules/
+
+# Build output — verbatim copy of src/ via `bun run build`
+dist/
+
+# Local tooling / code-intelligence index
+.codegraph/
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp

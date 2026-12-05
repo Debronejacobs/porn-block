@@ -1,0 +1,9 @@
+{
+  "name": "pornblock",
+  "version": "0.2.0",
+  "description": "Local-only NSFW blocker: porn-specific domain blocking plus on-device image classification. No data leaves your machine.",
+  "type": "module",
+  "scripts": {
+    "build": "bun run build.js"
+  }
+}
