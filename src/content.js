@@ -418,7 +418,7 @@ function revealAll() {
 // Re-arm the sampler when the toggle comes back on (sampling was stopped in
 // revealAll); elements that are playing + visible resume on the next tick.
 function rearmMedia() {
-  for (const el of mediaWatchers) startSampling(el);
+  for (const el of mediaWatchers) el.tagName === "CANVAS" ? startCanvasSampling(el) : startSampling(el);
 }
 // Shadow DOM: document-level scans can't see <img>/<video> inside shadow
 // roots, and a shadow root may only attach after the host lands (custom-
@@ -436,7 +436,7 @@ function allRoots() {
 
 function processRoot(root) {
   root.querySelectorAll("img").forEach(routeImg);
-  root.querySelectorAll("video").forEach(watchMedia);
+  root.querySelectorAll("canvas").forEach(watchCanvas); // canvas-rendered media (charts, WebGL, photos)
   for (const el of root.querySelectorAll("*")) {
     if (el.shadowRoot) attachShadowRoot(el.shadowRoot);
   }
@@ -641,6 +641,68 @@ async function gifFrame(img, tMs) {
   }
 }
 
+// ---- Canvas sampling -----------------------------------------------------
+// Media rendered into <canvas> (charts, canvas-rendered photos, WebGL) is
+// never seen by the URL/img scans; the element already HOLDS its pixels, so
+// toDataURL("image/jpeg") reads them in-page. A 2D canvas is untainted
+// unless the page drew cross-origin content without CORS (then toDataURL
+// throws SecurityError -> unclassifiable, leave visible, never retry). A
+// WebGL canvas without preserveDrawingBuffer may read back a CLEARED buffer
+// from outside the page's frame: a blank frame classifies SFW - best-effort,
+// no false blocks, may miss. Like video-without-poster: no pending
+// pre-blur; detection without blur, same cadence + static-dedup.
+
+function watchCanvas(el) {
+  if (el.dataset.nsfwCanvasWatch) return;
+  // Size gate: small on both axes = decorative canvas - no blur, no watch.
+  const r = el.getBoundingClientRect();
+  if (r.width < MIN_W && r.height < MIN_H) return;
+  el.dataset.nsfwCanvasWatch = "1";
+  mediaWatchers.add(el); // revealAll/rearmMedia manage it, like other media
+  mediaIo.observe(el);    // visibility ranking, same as other media
+  startCanvasSampling(el);
+}
+
+function startCanvasSampling(el) {
+  if (!sampleEligible(el)) return;
+  if (el.dataset.nsfwSampleTimer) return;
+  el.dataset.nsfwSampleTimer = String(setInterval(() => {
+    if (!el.isConnected) { stopSampling(el); return; } // removed from the page
+    if (el.dataset.nsfwOccluded) { stopSampling(el); return; } // already darkened - done
+    if (!sampleEligible(el)) return; // unclassifiable / in flight - tick skipped
+    // Tainted 2D canvas -> SecurityError; a WebGL canvas without
+    // preserveDrawingBuffer may hand back a CLEARED buffer (blank frame
+    // classifies SFW - best-effort, no false block, may miss).
+    let dataUrl;
+    try {
+      dataUrl = el.toDataURL("image/jpeg", 0.85);
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "SecurityError") {
+        el.dataset.nsfwUnclassifiable = "1"; // leave visible, never retry
+        console.debug("[pornblock] unclassifiable: tainted <canvas>, leaving visible");
+        revealMedia(el);
+        stopSampling(el);
+      } else {
+        console.warn("[pornblock] canvas capture failed:", e?.message || e);
+      }
+      return;
+    }
+    // Static-dedup: an unchanged canvas must not spam inference every tick.
+    if (el.dataset.nsfwCanvasLast === dataUrl) return;
+    el.dataset.nsfwCanvasLast = dataUrl;
+    const reqId = "f" + ++reqCounter;
+    el.dataset.nsfwSampleReq = reqId;
+    sendSample({
+      type: "CLASSIFY_FRAME",
+      reqId,
+      videoId: el.id || reqId,
+      kind: "canvas",
+      dataUrl,
+      ts: Math.round(performance.now()),
+    }, el, reqId, () => { delete el.dataset.nsfwSampleReq; });
+  }, FRAME_CADENCE_MS));
+}
+
 function sendSample(msg, el, reqId, onDone) {
   // Most-visible first: rank = intersection ratio x on-screen area.
   let ratio = 1; // not observed yet — assume visible; mediaIo corrects it next entry
@@ -728,7 +790,7 @@ const mediaRatios = new Map();
 const mediaIo = new IntersectionObserver((entries) => {
   for (const e of entries) {
     mediaRatios.set(e.target, { ratio: e.intersectionRatio });
-    if (e.isIntersecting) startSampling(e.target);
+    if (e.isIntersecting) e.target.tagName === "CANVAS" ? startCanvasSampling(e.target) : startSampling(e.target);
     else stopSampling(e.target);
   }
 }, { rootMargin: PROXIMITY + "px" });
@@ -1062,8 +1124,10 @@ const mo = new MutationObserver((muts) => {
       if (n.nodeType !== 1) continue;
       if (n.tagName === "IMG") routeImg(n);
       else if (n.tagName === "VIDEO") watchMedia(n);
+      else if (n.tagName === "CANVAS") watchCanvas(n);
       n.querySelectorAll?.("img").forEach(routeImg);
       n.querySelectorAll?.("video").forEach(watchMedia);
+      n.querySelectorAll?.("canvas").forEach(watchCanvas);
       // CSS background-image discovery: the added node itself (if it
       // matches the tag list) plus its subtree; the nsfwBgWatch guard makes
       // repeated sweeps/inserts safe.
