@@ -25,6 +25,7 @@ function verdictFromProbs(probs) {
 const PROXIMITY = 400; // px beyond viewport where we start classifying
 
 const ANIMATED_RE = /\.(gif|webp|apng)($|[?#])/i; // animated formats -> frame sampler
+const DATA_URL_MAX = 4_000_000; // chars — beyond this the embedded payload is not worth classifying
 
 let enabled = true;
 chrome.storage.local.get({ enabled: true }, (v) => { enabled = v.enabled; });
@@ -55,7 +56,9 @@ let reqCounter = 0;
 const failedUrls = new Set(); // per-page dedup: don't re-classify URLs that failed
 
 function isClassifiableUrl(url) {
-  if (!url || url.startsWith("data:")) return false;
+  if (!url) return false;
+  // data: URLs are intentionally accepted: the offscreen document fetches
+  // them natively (no CORS), so base64-embedded media is classifiable too.
   // SVGs without intrinsic dimensions can't be decoded by createImageBitmap —
   // in practice they're icons/decorative art. Leave visible, don't classify.
   if (/\.svg($|[?#])/i.test(url)) return false;
@@ -71,23 +74,57 @@ function declaredSize(img) {
 function watch(img) {
   if (img.dataset.nsfwWatch === "done") return;
 
+  const src = img.currentSrc || img.src;
+
   // A real, classifiable src is present — process it now.
-  if (isClassifiableUrl(img.currentSrc || img.src)) {
+  if (isClassifiableUrl(src)) {
     handleImg(img);
+    // A small data: src (sent to offscreen, or size-gated like a 1x1
+    // placeholder that never reaches the model) may be swapped for the real
+    // src later — arm the src observer so the swap is re-processed. The
+    // >DATA_URL_MAX case classifies nothing (consider() marks it done), so
+    // it gets no watcher.
+    if (src.startsWith("data:") && src.length <= DATA_URL_MAX) {
+      img.dataset.nsfwSwapWatch = "1";
+      armSrcObserver(img);
+    }
     return;
   }
 
-  // No classifiable src yet: lazy-load (empty src, data: placeholder swapped
-  // in later, SPA hydration), or SVG. Don't give up — wait for a real src to
-  // appear, then process it. Previously this set the guard and returned, so a
-  // src that arrived later was missed forever on that page.
+  // No classifiable src yet: lazy-load (empty src, a data: placeholder that
+  // gets swapped in later, SPA hydration), or SVG. Don't give up — wait for a
+  // classifiable src to appear, then process it. Previously this set the
+  // guard and returned, so a src that arrived later was missed forever on
+  // that page.
   if (img.dataset.nsfwWatch === "waiting") return;
   img.dataset.nsfwWatch = "waiting";
+  armSrcObserver(img);
+}
+
+// The src-attribute observer, serving two states:
+//  - "waiting": a classifiable src finally arrived -> handleImg; a data:
+//    placeholder stays watched (it may still swap for the real src), a real
+//    src disconnects the observer.
+//  - "nsfwSwapWatch": the element was processed with a small data:
+//    placeholder; when a non-data: src replaces it, re-route it (routeImg:
+//    a GIF now goes to the frame sampler). Still data: or empty -> still a
+//    placeholder, do nothing.
+function armSrcObserver(img) {
   const srcMo = new MutationObserver(() => {
-    if (img.dataset.nsfwWatch !== "waiting") return;
-    if (isClassifiableUrl(img.currentSrc || img.src)) {
+    const u = img.currentSrc || img.src;
+    if (img.dataset.nsfwWatch === "waiting") {
+      if (isClassifiableUrl(u)) {
+        if (u.startsWith("data:") && u.length <= DATA_URL_MAX) img.dataset.nsfwSwapWatch = "1";
+        else srcMo.disconnect();
+        handleImg(img); // sets nsfwWatch to "done"
+      }
+      return;
+    }
+    if (img.dataset.nsfwSwapWatch === "1" && u && !u.startsWith("data:")) {
+      delete img.dataset.nsfwSwapWatch;
+      delete img.dataset.nsfwWatch; // "done" would block re-entry into watch()
       srcMo.disconnect();
-      handleImg(img); // sets nsfwWatch to "done"
+      routeImg(img);
     }
   });
   srcMo.observe(img, {
@@ -144,7 +181,7 @@ function consider(img) {
   if (img.dataset.nsfwOccluded) return;
 
   const url = img.currentSrc || img.src;
-  if (!url || url.startsWith("data:")) return;
+  if (!url) return;
   // blob: urls are owned by the in-page capture path (watchBlobImg): the
   // offscreen document can't fetch page-scoped blobs, so never send them there.
   if (url.startsWith("blob:")) return;
@@ -166,6 +203,16 @@ function consider(img) {
   }
 
   if (!isClassifiableUrl(url)) return;
+
+  // data: payloads beyond DATA_URL_MAX aren't worth classifying: leave the
+  // image visible (no evidence, no meter) and mark it classified so repeated
+  // trips don't spam retries.
+  if (url.startsWith("data:") && url.length > DATA_URL_MAX) {
+    img.dataset.nsfwClassified = url;
+    img.classList.remove("nsfw-mvp-pending"); // release the fail-closed blur
+    console.debug("[pornblock] data: payload > DATA_URL_MAX, leaving visible:", url.length + " chars");
+    return;
+  }
 
   img.dataset.nsfwClassified = url;
   img.classList.add("nsfw-mvp-pending");

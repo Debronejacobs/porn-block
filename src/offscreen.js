@@ -143,7 +143,9 @@ async function classifyUrl(url) {
     const output = await session.run({ image: tensor });
     const elapsed = Math.round(performance.now() - start);
     const probs = Array.from(output.probabilities.data); // [NSFL, NSFW, SFW]
-    cacheSet(url, { probs, ms: elapsed });
+    // No verdict caching for data: URLs: the key is a multi-MB payload,
+    // unique per element — up to 2000 of them would blow offscreen memory.
+    if (!url.startsWith("data:")) cacheSet(url, { probs, ms: elapsed });
     return { ok: true, probs, ms: elapsed };
   } finally {
     bitmap.close?.();
