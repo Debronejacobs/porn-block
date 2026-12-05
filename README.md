@@ -6,7 +6,7 @@ A Chrome extension (MV3) that blocks pornographic content at the cheapest tier t
 
 - **Tier 0 — URL/domain blocking:** 4 static DNR rulesets (~77k porn domains from StevenBlack/hosts, batched ~500–1000 per rule). Navigations to blocked domains hit `blocked.html`; subresources are silently blocked. Wholesale atomic replacement runs on a daily alarm (upstream removals ignored — safe staleness, no snapshot store).
 - **Tier 1 — Cheap filters:** smallest-first triage. Elements under ~100 px on both axes are decorative and released without inference; hidden/SVG/icons skipped.
-- **Tier 2 — Vision:** per-element ONNX inference (`image-safety-classifier-xs`, 13 MB, input `[1,3,224,224]` raw 0-255 CHW, output probabilities `[NSFL, NSFW, SFW]`). Runs once per browser session in an offscreen document with a pool of 3 threads. NSFW ≥ 0.55 blocks; NSFL ≥ 0.55 blocks; everything else is SFW.
+- **Tier 2 — Vision:** per-element ONNX inference (`image-safety-classifier-xs`, 13 MB, input `[1,3,224,224]` raw 0-255 CHW, output probabilities `[NSFL, NSFW, SFW]`). Runs once per browser session in an offscreen document with a pool of 3 threads. NSFW ≥ 0.48 blocks; NSFL ≥ 0.55 blocks; everything else is SFW.
 - **Media scanned:** images (static + lazy-loaded), videos (playing frames, paused first frame), GIF/WebP/APNG frame sampling, Canvas/WebGL surfaces, blob: images, data: URIs, CSS background-images, open shadow DOM.
 - **Policy:** unclassifiable (cross-origin taint, fetch failure, undecodable source) ⇒ leave visible, never evidence, never retry. Fail-closed blur until a verdict lands; nothing is permanently left blurred.
 

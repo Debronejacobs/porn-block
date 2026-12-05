@@ -56,7 +56,7 @@ graph TD
 
 **Platform constraints (verified, developer.chrome.com):**
 - Static rulesets: 100 declared / 50 enabled / **≥30,000 rules guaranteed**
-  (`GUARANTIeed_MINIMUM_STATIC_RULES`); more load on capable devices.
+  (`GUARANTEED_MINIMUM_STATIC_RULES`); more load on capable devices.
 - Dynamic rules: 5,000 (unsafe) / **30,000 (safe, Chrome 121+)**.
 - Session rules: 5,000.
 - `getAvailableStaticRuleCount()` returns the current remaining budget.
@@ -81,44 +81,7 @@ must pass the same validation pipeline.
   `resourceTypes: ["main_frame"]` → `extensionPath: "/blocked.html"`. Higher
   priority wins, so navigations get our block page; everything else is
   silently blocked. Total ≈ 2× rules (~194 for 77k domains) — still trivial.
-43:      │ - Find imgs │     │ - Routing   │     │                  │
-44:      │             │     │ - Routing   │     │                  │
-45:      │ - Find imgs │     │ - Lifecycle │     │                  │
-46:      │             │     │             │     │                  │
-47:      │             │     │             │     │                  │
-48:      │             │     │             │     │                  │
-49:      │             │     │             │     │                  │
-50:      │             │     │             │     │                  │
-51:      │             │     │             │     │                  │
-52:      │             │     │             │     │                  │
-53:      │             │     │             │     │                  │
-54:      │             │     │             │     │                  │
-55:      │             │     │             │     │                  │
-56:      │             │     │             │     │                  │
-57:      │             │     │             │     │                  │
-58:      │             │     │             │     │                  │
-59:      │             │     │             │     │                  │
-60:      │             │     │             │     │                  │
-61:      │             │     │             │     │                  │
-62:      │             │     │             │     │                  │
-63:      │             │     │             │     │                  │
-64:      │             │     │             │     │                  │
-65:      │             │     │             │     │                  │
-66:      │             │     │             │     │                  │
-67:      │             │     │             │     │                  │
-68:      │             │     │             │     │                  │
-69:      │             │     │             │     │                  │
-70:      │             │     │             │     │                  │
-71:      │             │     │             │     │                  │
-72:      │             │     │             │     │                  │
-73:      │             │     │             │     │                  │
-74:      │             │     │             │     │                  │
-75:      │             │     │             │     │                  │
-76:      │             │     │             │     │                  │
-77:      │             │     │             │     │                  │
-78:      │             │     │             │     │                  │
-79:      │             │     │             │     │                  │
-80:      └─────────────┘     └─────────────┘     └──────────────────┘
+- Known tradeoff: the static redirect cannot carry the blocked domain (no
   per-rule substitution for batched domains), so `blocked.html` is generic.
   A "proceed anyway" button requires knowing the domain — it needs the
   follow-up design (webNavigation+`tabs.update` or regex-substitution dynamic
@@ -193,8 +156,11 @@ unblocked URL can be re-blocked — evidence is irrelevant, it's the user's call
   page-level meter to feed. Video cadence is a fixed constant instead.
 - **Lazy-load resilience:** elements with no src/poster are observed; a src/poster
   that arrives later is processed (see `armSrcObserver()`, `watchPoster()`).
-  A data: placeholder keeps `nsfwSwapWatch` armed; a real src replacing it is
-  re-routed via `routeImg()`.
+  The src-observer settles after `currentSrc` catches up (raw-attribute
+  probe, then microtask + frame re-checks): its callback runs before the
+  browser's update-the-image-data microtask, so a synchronous `currentSrc`
+  read would be stale. A data: placeholder keeps `nsfwSwapWatch` armed; a
+  real src replacing it is re-routed via `routeImg()`.
 
 ### Tier 2 — Vision
 
@@ -206,7 +172,7 @@ insert, fail-closed on error.
 **5.1 Evaluation bench — cancelled.**
 The model creator has published the evaluation for
 `image-safety-classifier-xs`; both NSFW and NSFL thresholds are user-tuned
-constants in `content.js` (0.55 / 0.55 as of the P0+P1 fix; tune up if SFW media
+constants in `content.js` (NSFW 0.48, NSFL 0.55 — user-tuned; tune up if SFW media
 is falsely blocked).
 Drawn-content gap (anime/hentai): a small CLIP second
 head (zero-shot or linear probe) is built **only** if misses are observed
@@ -218,9 +184,10 @@ images on mid-tier hardware. IntersectionObserver priority applies to images
 
 **5.3 Video (last — after the image path is stable in real use).**
 - Sample **visible, playing** `<video>` elements; play the video and classify
-  each frame. Also classify the current frame for a paused video with
-  `readyState>=2` and no classifiable poster (`nsfwPausedFrame` marker;
-  poster owns the unplayed signal when present).
+  each frame. Also classify the current frame for a paused video once a frame
+  is decodable (`readyState>=2`, no classifiable poster; `nsfwPausedFrame`
+  marker — the one-shot re-runs on `canplay`, on `pause`, and from the
+  sampler tick; the poster owns the unplayed signal when present).
 - **Tainted-canvas reality:** `drawImage`+`toDataURL` works on MSE players
   (same-origin `blob:` source) and **throws SecurityError on cross-origin
   direct files**. Catch it and classify the element *unclassifiable*.
