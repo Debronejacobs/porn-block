@@ -331,31 +331,33 @@ function restoreMedia(el) {
 }
 
 function revealAll() {
-  document.querySelectorAll("img.nsfw-mvp-pending, video.nsfw-mvp-pending").forEach((i) => i.classList.remove("nsfw-mvp-pending"));
-  document.querySelectorAll("[data-nsfw-occluded]").forEach((i) => {
-    i.style.filter = "";
-    i.style.pointerEvents = "";
-    i.style.position = "";
-    i.style.overflow = "";
-    // A full-blocked <video> had its src/poster stripped — restore them so
-    // the user can play it again once the extension is disabled.
-    if (i.dataset.nsfwBlockSrc !== undefined) {
-      restoreMedia(i); // un-patch play()/muted/volume before re-sourcing
-      if (i.dataset.nsfwBlockSrc) i.setAttribute("src", i.dataset.nsfwBlockSrc);
-      if (i.dataset.nsfwBlockPoster) i.setAttribute("poster", i.dataset.nsfwBlockPoster);
-      if (i.dataset.nsfwBlockControls) i.setAttribute("controls", "");
-      if (i.dataset.nsfwBlockAutoplay) i.setAttribute("autoplay", "");
-      delete i.dataset.nsfwBlockSrc;
-      delete i.dataset.nsfwBlockPoster;
-      delete i.dataset.nsfwBlockControls;
-      delete i.dataset.nsfwBlockAutoplay;
-      try { i.load(); } catch {}
-    }
-    delete i.dataset.nsfwPosterReq;
-    delete i.dataset.nsfwOccluded;
-  });
-  document.querySelectorAll(".nsfw-mvp-occluder").forEach((o) => o.remove());
-  document.querySelectorAll(".nsfw-mvp-indicator").forEach((o) => o.remove());
+  for (const r of allRoots()) {
+    r.querySelectorAll("img.nsfw-mvp-pending, video.nsfw-mvp-pending").forEach((i) => i.classList.remove("nsfw-mvp-pending"));
+    r.querySelectorAll("[data-nsfw-occluded]").forEach((i) => {
+      i.style.filter = "";
+      i.style.pointerEvents = "";
+      i.style.position = "";
+      i.style.overflow = "";
+      // A full-blocked <video> had its src/poster stripped — restore them so
+      // the user can play it again once the extension is disabled.
+      if (i.dataset.nsfwBlockSrc !== undefined) {
+        restoreMedia(i); // un-patch play()/muted/volume before re-sourcing
+        if (i.dataset.nsfwBlockSrc) i.setAttribute("src", i.dataset.nsfwBlockSrc);
+        if (i.dataset.nsfwBlockPoster) i.setAttribute("poster", i.dataset.nsfwBlockPoster);
+        if (i.dataset.nsfwBlockControls) i.setAttribute("controls", "");
+        if (i.dataset.nsfwBlockAutoplay) i.setAttribute("autoplay", "");
+        delete i.dataset.nsfwBlockSrc;
+        delete i.dataset.nsfwBlockPoster;
+        delete i.dataset.nsfwBlockControls;
+        delete i.dataset.nsfwBlockAutoplay;
+        try { i.load(); } catch {}
+      }
+      delete i.dataset.nsfwPosterReq;
+      delete i.dataset.nsfwOccluded;
+    });
+    r.querySelectorAll(".nsfw-mvp-occluder").forEach((o) => o.remove());
+    r.querySelectorAll(".nsfw-mvp-indicator").forEach((o) => o.remove());
+  }
   for (const el of mediaWatchers) {
     stopSampling(el);
     delete el.dataset.nsfwUnclassifiable;
@@ -367,6 +369,49 @@ function revealAll() {
 // revealAll); elements that are playing + visible resume on the next tick.
 function rearmMedia() {
   for (const el of mediaWatchers) startSampling(el);
+}
+// Shadow DOM: document-level scans can't see <img>/<video> inside shadow
+// roots, and a shadow root may only attach after the host lands (custom-
+// element upgrade). Track every observed shadow root so processRoot() and
+// revealAll() reach media inside them. Cross-origin shadow roots
+// (.shadowRoot is null) are silently skipped; iframes are out of scope.
+const observedRoots = new Set();
+function allRoots() {
+  return [document, ...observedRoots].filter((r) => {
+    if (r.isConnected) return true;
+    if (r !== document) observedRoots.delete(r); // drop detached shadow trees
+    return false;
+  });
+}
+
+function processRoot(root) {
+  root.querySelectorAll("img").forEach(routeImg);
+  root.querySelectorAll("video").forEach(watchMedia);
+  for (const el of root.querySelectorAll("*")) {
+    if (el.shadowRoot) attachShadowRoot(el.shadowRoot);
+  }
+}
+
+function attachShadowRoot(sr) {
+  if (!sr || observedRoots.has(sr)) return;
+  observedRoots.add(sr);
+  mo.observe(sr, { childList: true, subtree: true });
+  processRoot(sr);
+}
+
+// Shadow roots can attach after our observer already saw the host
+// (connectedCallback / custom-element upgrade): re-check shortly, on both a
+// microtask and the next frame, and attach the root as soon as .shadowRoot
+// appears. The dataset flag dedupes in-flight checks for the same host.
+function checkShadowRoot(el) {
+  if (el.dataset.nsfwShadowCheck || !el.isConnected) return;
+  el.dataset.nsfwShadowCheck = "1";
+  const probe = () => {
+    delete el.dataset.nsfwShadowCheck;
+    if (el.isConnected && el.shadowRoot) attachShadowRoot(el.shadowRoot);
+  };
+  queueMicrotask(probe);
+  requestAnimationFrame(probe);
 }
 
 function routeImg(img) {
@@ -380,8 +425,7 @@ function routeImg(img) {
 }
 
 function sweep() {
-  document.querySelectorAll("img").forEach(routeImg);
-  document.querySelectorAll("video").forEach(watchMedia);
+  processRoot(document);
 }
 
 // ---- Video / GIF frame sampler ----------------------------------------
@@ -723,6 +767,13 @@ const mo = new MutationObserver((muts) => {
       else if (n.tagName === "VIDEO") watchMedia(n);
       n.querySelectorAll?.("img").forEach(routeImg);
       n.querySelectorAll?.("video").forEach(watchMedia);
+      checkShadowRoot(n);
+      // A shadow host may already carry an attached shadowRoot when inserted
+      // (SPA append, element upgrade): pick up its media now. checkShadowRoot
+      // covers n itself; this scoped scan covers its descendants.
+      n.querySelectorAll?.("*").forEach((el) => {
+        if (el.shadowRoot) attachShadowRoot(el.shadowRoot);
+      });
     }
   }
 });
