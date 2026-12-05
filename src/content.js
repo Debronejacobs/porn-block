@@ -529,8 +529,40 @@ function startSampling(el) {
   // Size gate: tiny media is decorative — leave visible, no model needed.
   const r = el.getBoundingClientRect();
   if (r.width < MIN_W || r.height < MIN_H) return;
-  if (el.tagName === "VIDEO" && el.paused) return; // "play" listener arms the timer
-  if (el.dataset.nsfwSampleTimer) return;
+  // Paused video with data loaded: classify the current frame immediately.
+  // Guard: poster video is handled by watchPoster/classifyPoster (poster owns unplayed signal).
+  // Guard: nsfwPausedFrame marker is idempotent — one-shot, no re-sampling.
+  // ReadyState transitions: if the video later plays, normal cadence takes over; pause
+  // event later with new data won't re-sample (idempotent marker).
+  if (el.tagName === "VIDEO" && el.paused && el.readyState >= 2) {
+    if (el.dataset.nsfwPosterReq) return;
+    if (el.dataset.nsfwPausedFrame) return;
+    if (el.poster && isClassifiableUrl(el.poster)) return;
+    try {
+      const dataUrl = drawFrame(el);
+      const reqId = "f" + ++reqCounter;
+      el.dataset.nsfwSampleReq = reqId;
+      el.dataset.nsfwPausedFrame = "1";
+      sendSample({
+        type: "CLASSIFY_FRAME",
+        reqId,
+        videoId: el.id || reqId,
+        kind: "video",
+        dataUrl,
+        ts: Math.round(performance.now()),
+      }, el, reqId, () => { delete el.dataset.nsfwSampleReq; });
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "SecurityError") {
+        el.dataset.nsfwUnclassifiable = "1"; // cross-origin tainted
+        console.debug("[pornblock] unclassifiable: cross-origin tainted <video>, leaving visible");
+        revealMedia(el);
+        stopSampling(el);
+      } else {
+        console.warn("[pornblock] frame capture failed:", e?.message || e);
+      }
+    }
+    return;
+  }
   el.dataset.nsfwSampleTimer = String(setInterval(() => {
     if (!el.isConnected) { stopSampling(el); return; } // removed from the page
     if (el.dataset.nsfwOccluded) { stopSampling(el); return; }
