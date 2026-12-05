@@ -7,8 +7,8 @@
 const MIN_W = 100;
 const MIN_H = 100;
 const PREBLUR_MIN = 100;
-const NSFW_THRESHOLD = 0.6; // user-tuned: raised to stop false blocks
-const NSFL_THRESHOLD = 0.6;
+const NSFW_THRESHOLD = 0.48; // user-tuned: balances misses vs false blocks; history 0.5 -> 0.6 (false blocks) -> 0.55
+const NSFL_THRESHOLD = 0.55; // user-tuned: balances misses vs false blocks; history 0.5 -> 0.6 (false blocks) -> 0.55
 // The one verdict rule, shared by every block site (image URLs, video
 // frames, video posters). NSFL (extreme) blocks on its threshold; NSFW
 // (sexual/porn) blocks on its threshold; everything else is SFW. No
@@ -77,6 +77,11 @@ function watch(img) {
   const src = img.currentSrc || img.src;
 
   // A real, classifiable src is present — process it now.
+  // Arm the observer FIRST so src attribute changes are caught, even for
+  // lazy-loaded images that might swap from a small data: placeholder to a
+  // real image after the size gate in consider() rejects the placeholder.
+  armSrcObserver(img);
+
   if (isClassifiableUrl(src)) {
     handleImg(img);
     // A small data: src (sent to offscreen, or size-gated like a 1x1
@@ -93,12 +98,13 @@ function watch(img) {
 
   // No classifiable src yet: lazy-load (empty src, a data: placeholder that
   // gets swapped in later, SPA hydration), or SVG. Don't give up — wait for a
-  // classifiable src to appear, then process it. Previously this set the
-  // guard and returned, so a src that arrived later was missed forever on
-  // that page.
+  // classifiable src to appear, then process it. Arm the observer FIRST so
+  // any src change (even immediate) is caught before the guard is set —
+  // previously the guard came first, so a src arriving later was missed
+  // forever on that page.
   if (img.dataset.nsfwWatch === "waiting") return;
-  img.dataset.nsfwWatch = "waiting";
   armSrcObserver(img);
+  img.dataset.nsfwWatch = "waiting";
 }
 
 // The src-attribute observer, serving two states:
@@ -110,6 +116,8 @@ function watch(img) {
 //    a GIF now goes to the frame sampler). Still data: or empty -> still a
 //    placeholder, do nothing.
 function armSrcObserver(img) {
+  if (img.dataset.nsfwArmSrc === "1") return;
+  img.dataset.nsfwArmSrc = "1";
   const srcMo = new MutationObserver(() => {
     const u = img.currentSrc || img.src;
     if (img.dataset.nsfwWatch === "waiting") {
@@ -123,6 +131,7 @@ function armSrcObserver(img) {
     if (img.dataset.nsfwSwapWatch === "1" && u && !u.startsWith("data:")) {
       delete img.dataset.nsfwSwapWatch;
       delete img.dataset.nsfwWatch; // "done" would block re-entry into watch()
+      delete img.dataset.nsfwArmSrc;
       srcMo.disconnect();
       routeImg(img);
     }
@@ -159,8 +168,9 @@ function onLoaded(img) {
   }
 
   // Size is knowable now — release tiny images immediately, no model needed.
+  // Tiny images: max(dim1, dim2) < MIN_W (decorative/small, no classification needed)
   if (img.naturalWidth && img.naturalHeight &&
-      (img.naturalWidth < MIN_W || img.naturalHeight < MIN_H)) {
+      Math.max(img.naturalWidth, img.naturalHeight) < MIN_W) {
     img.classList.remove("nsfw-mvp-pending");
     if (!img.dataset.nsfwClassified) img.dataset.nsfwClassified = img.currentSrc || img.src;
     return;
@@ -195,14 +205,15 @@ function consider(img) {
     return;
   }
 
+  // Size is knowable now — release tiny images immediately, no model needed.
+  // Tiny images: max(dim1, dim2) < MIN_W (decorative/small, no classification needed)
   if (img.naturalWidth && img.naturalHeight &&
-      (img.naturalWidth < MIN_W || img.naturalHeight < MIN_H)) {
+      Math.max(img.naturalWidth, img.naturalHeight) < MIN_W) {
     img.classList.remove("nsfw-mvp-pending");
     img.dataset.nsfwClassified = url;
     return;
   }
 
-  if (!isClassifiableUrl(url)) return;
 
   // data: payloads beyond DATA_URL_MAX aren't worth classifying: leave the
   // image visible (no evidence, no meter) and mark it classified so repeated
@@ -215,11 +226,14 @@ function consider(img) {
   }
 
   img.dataset.nsfwClassified = url;
+  // Skip URLs that already failed on this page (the 3× mapquest SVG spam)
+  if (failedUrls.has(url)) {
+    img.classList.remove("nsfw-mvp-pending");
+    return;
+  }
   img.classList.add("nsfw-mvp-pending");
 
   const reqId = "r" + ++reqCounter;
-  // Skip URLs that already failed on this page (the 3× mapquest SVG spam)
-  if (failedUrls.has(url)) return;
   try {
     chrome.runtime.sendMessage({ type: "CLASSIFY_URL", url, reqId })
       .then((res) => {
@@ -526,15 +540,16 @@ function sampleEligible(el) {
 
 function startSampling(el) {
   if (!sampleEligible(el)) return;
-  // Size gate: tiny media is decorative — leave visible, no model needed.
+  if (el.dataset.nsfwSampleTimer) return;
   const r = el.getBoundingClientRect();
-  if (r.width < MIN_W || r.height < MIN_H) return;
-  // Paused video with data loaded: classify the current frame immediately.
-  // Guard: poster video is handled by watchPoster/classifyPoster (poster owns unplayed signal).
-  // Guard: nsfwPausedFrame marker is idempotent — one-shot, no re-sampling.
-  // ReadyState transitions: if the video later plays, normal cadence takes over; pause
-  // event later with new data won't re-sample (idempotent marker).
+  if (Math.max(r.width, r.height) < MIN_W) return;
+  // Gate the paused one-shot with viewport proximity: only run when near.
+  // If not near: skip one-shot, let the interval tick handle it when near.
+  const near = r.top < innerHeight + PROXIMITY && r.bottom > -PROXIMITY &&
+               r.left < innerWidth + PROXIMITY && r.right > -PROXIMITY;
   if (el.tagName === "VIDEO" && el.paused && el.readyState >= 2) {
+    if (!near) return; // not near yet — mediaIo will re-trigger startSampling; interval ticks skip paused anyway
+    // one-shot paused frame below (already inside near branch)
     if (el.dataset.nsfwPosterReq) return;
     if (el.dataset.nsfwPausedFrame) return;
     if (el.poster && isClassifiableUrl(el.poster)) return;
@@ -927,7 +942,7 @@ async function watchBlobImg(img) {
   try { await img.decode?.(); } catch {}
   w = img.naturalWidth; h = img.naturalHeight;
   // Undecodable or decorative-size: nothing to classify - leave visible.
-  if (w < MIN_W || h < MIN_H) {
+  if (Math.max(w, h) < MIN_W) {
     revealMedia(img);
     mediaWatchers.delete(img);
     return;

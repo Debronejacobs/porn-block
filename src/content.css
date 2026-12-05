@@ -1,26 +1,8 @@
 /* Applied the moment an <img> enters the DOM — blurs pixels while the image
    is pending analysis. SFW verdicts reveal the image normally; NSFW/NSFL
    verdicts are fully darkened by the content script (occlude()). */
-img.nsfw-mvp-pending,
-video.nsfw-mvp-pending {
+.nsfw-mvp-pending {
   filter: blur(28px) !important;
 }
 
-.nsfw-mvp-occluder {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: repeating-linear-gradient(
-    45deg, #2a2a2a, #2a2a2a 10px, #333 10px, #333 20px
-  );
-  color: #fff;
-  font: 600 13px/1.2 system-ui, sans-serif;
-  border-radius: 6px;
-  cursor: pointer;
-  user-select: none;
-  vertical-align: middle;
-  min-width: 150px;
-  min-height: 50px;
-  padding: 4px 10px;
-  z-index: 2147483647;
 }
