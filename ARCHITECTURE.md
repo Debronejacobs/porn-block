@@ -28,6 +28,10 @@ images, text, or browsing data ever leave the machine.
    verdict; the user explicitly blocks URLs/paths they want gone. Every
    user-block is a dynamic DNR rule, auditable and one-click removable.
    Nothing auto-blocks a whole page or domain in v1.
+6. **Unclassifiable ⇒ visible.** Every terminal non-occluding path calls `revealMedia()`
+   (unclassifiable, SFW, fetch/decode failure, offscreen death, taint) — a blurred
+   element must never be left permanently covered. `revealAll()` releases
+   `.nsfw-mvp-pending` on any tag (not just img/video).
 
 ## 3. Tiered pipeline
 
@@ -150,7 +154,10 @@ unblocked URL can be re-blocked — evidence is irrelevant, it's the user's call
 - **Text priors are dropped for v1** (no text model, no keyword list):
   their only job was to tighten thresholds/video cadence, and v1 has no
   page-level meter to feed. Video cadence is a fixed constant instead.
-
+- **Lazy-load resilience:** elements with no src/poster are observed; a src/poster
+  that arrives later is processed (see `armSrcObserver()`, `watchPoster()`).
+  A data: placeholder keeps `nsfwSwapWatch` armed; a real src replacing it is
+  re-routed via `routeImg()`.
 
 ### Tier 2 — Vision
 
@@ -172,8 +179,10 @@ images on mid-tier hardware. IntersectionObserver priority applies to images
 (as it does to video): viewport first, then scroll margin.
 
 **5.3 Video (last — after the image path is stable in real use).**
-- Sample **visible, playing** `<video>` elements only; content script draws
-  frames via `canvas.drawImage(video)` → JPEG → background → offscreen.
+- Sample **visible, playing** `<video>` elements; play the video and classify
+  each frame. Also classify the current frame for a paused video with
+  `readyState>=2` and no classifiable poster (`nsfwPausedFrame` marker;
+  poster owns the unplayed signal when present).
 - **Tainted-canvas reality:** `drawImage`+`toDataURL` works on MSE players
   (same-origin `blob:` source) and **throws SecurityError on cross-origin
   direct files**. Catch it and classify the element *unclassifiable*.
@@ -184,11 +193,44 @@ images on mid-tier hardware. IntersectionObserver priority applies to images
 - Each sampled frame is an element verdict that occludes *that element*; the
   page and its other content stay alive. Cadence is a fixed constant (3s),
   not text-prior-driven.
-- **GIFs/animated images:** first-frame-only is a known bypass. Use
-  `ImageDecoder` to classify at **t = 0, 1 s, 3 s**.
 - **Cache keys include the model version** (§7).
 - DRM (EME) is unreadable — accepted limitation, covered by the
   unclassifiable policy above.
+
+### Tier 2 Discovery Surfaces
+
+**Images:** `<img>` elements are discovered via MutationObserver and processed
+through the standard URL classification path. CSS `background-image` on a
+bounded tag list (`BG_SELECTOR`: `div,section,article,main,aside,header,footer,figure,nav,li,a`)
+is also discovered; first ≤3 `url()` layers are classified (http/https/data/blob only).
+Discovery-time only: style/class toggles after discovery are a documented limitation.
+
+**Shadow DOM:** open shadow roots are observed with the same MutationObserver;
+roots attaching after insertion (custom-element upgrade) are caught by a
+microtask+rAF re-probe (`checkShadowRoot()`). Cross-origin shadow roots
+(`.shadowRoot` is null) and iframes are out of scope.
+
+**Video:** `<video>` elements are discovered and sampled via canvas frame capture.
+Paused videos with loaded data (`readyState>=2`) are captured once (`nsfwPausedFrame`).
+
+**Canvas/WebGL:** `<canvas>` elements are discovered (`watchCanvas`, `startCanvasSampling`);
+in-page `toDataURL` sampling on the normal 3s cadence with static-frame dedup;
+tainted 2D canvas → unclassifiable; WebGL without `preserveDrawingBuffer` is
+best-effort (blank frame reads as SFW).
+
+**data: URIs:** classified now (offscreen fetch handles them natively);
+payloads above `DATA_URL_MAX` (4 MB chars) are skipped and left visible; the
+1x1-placeholder natural-size gate still applies. A small data: placeholder
+keeps a src observer armed (`nsfwSwapWatch`) and a later real src is re-routed
+via `routeImg()`. Offscreen never caches data: verdicts (memory).
+
+**blob: images:** `watchBlobImg` captures in-page (decode → 2048px canvas → JPEG
+→ `CLASSIFY_FRAME` kind `"blobimg"`), one-shot; tainted/capture failure → unclassifiable.
+
+**Animated formats:** `ANIMATED_RE` (gif|webp|apng), frame sampling via ImageDecoder
+at t=0/1/3s; CORS/network fetch failure falls back to offscreen URL path (`consider()`);
+single-frame (static) sources stop after one sample; animated WebP/APNG routed to sampler.
+Extensionless/unknown-type animated GIFs classify frame 1 only.
 
 ### Tier 3 — Escalation: **removed in v1**
 
@@ -241,8 +283,10 @@ graph LR
 ## 7. Message protocol (v1)
 
 Content → background:
-- `{type:"CLASSIFY_URL", reqId, url, meta:{w,h,alt,caption,flags}}`
-- `{type:"CLASSIFY_FRAME", reqId, videoId, dataUrl, ts}`
+- `{type:"CLASSIFY_URL", reqId, url, meta:{w,h,alt,caption,flags}}` — used for
+  http(s), data:, and poster URLs.
+- `{type:"CLASSIFY_FRAME", reqId, videoId, dataUrl, kind, ts}` — used for video,
+  gif, canvas, bg, and blobimg frames. `kind` distinguishes the source.
 - `{type:"MEDIA_STATE", videoId, state}` (`playing|paused|removed`)
 
 Background → content:
@@ -321,9 +365,17 @@ download with consent** is on the table to shrink the shipped package.
 - **Scope:** Chrome desktop. Chrome on Android does not support extensions —
   stated in listing and docs.
 
+## 12. Known limitations
 
+- Extensionless/unknown-type animated GIFs classify frame 1 only.
+- Post-discovery background toggles: style/class changes to `background-image`
+  after discovery are not re-classified.
+- WebGL blank-frame reads (without `preserveDrawingBuffer`).
+- DRM/EME is unreadable.
+- iframes are out of scope.
+- Extensionless blob animated formats capture one frame.
 
-## 12. Build order
+## 13. Build order
 
 1. ~~Write the strike spec (§4) into the architecture doc.~~ **(done — superseded: §4 is now explicit URL blocking)**
 2. **Tier 0:** batched, validated, chunked rulesets; block page; runtime
@@ -333,7 +385,7 @@ download with consent** is on the table to shrink the shipped package.
 5. **Next: Video/GIF sampling** feeding element occlusion (no page meter) and
    **Explicit URL blocking (§4)** in the popup.
 
-## 13. Open decisions
+## 14. Open decisions
 
 - Default mode: strict vs standard (recommend standard + prominent strict
   toggle; recovery users flip it themselves).

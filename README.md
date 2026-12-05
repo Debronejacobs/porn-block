@@ -5,7 +5,16 @@ A Chrome extension that uses a local ONNX model to detect and block NSFW images 
 ## Features
 
 - **Local inference**: Runs ONNX model in an offscreen document (no data leaves your browser)
-- **Real-time scanning**: Monitors all images on the page using IntersectionObserver
+- **Real-time scanning**: Monitors images, videos, and CSS backgrounds on the page using IntersectionObserver
+- **Comprehensive media support**:
+  - Images (static, `<img>`)
+  - Videos (playing frames + paused first frame)
+  - GIF, WebP, APNG (animated formats with frame sampling)
+  - Canvas/WebGL elements
+  - Blob: URLs (page-scoped images)
+  - Data: URIs
+  - CSS `background-image` on divs, sections, articles, etc.
+  - Shadow DOM content
 - **Configurable thresholds**: Separate NSFW and NSFL (Not Safe For Life) thresholds
 - **Blurred while pending, darkened when flagged**: images awaiting analysis are blurred; an NSFW/NSFL verdict darkens the image fully (solid black, hover indicator) so content stays unreadable; SFW images render normally
 - **Popup controls**: Toggle on/off and view statistics
@@ -22,7 +31,9 @@ src/
 ├── popup.js           # Popup UI logic
 ├── popup.html         # Popup HTML
 ├── manifest.json      # Manifest V3
-└── model/             # Place your model.onnx here
+├── vendor/            # vendored files (model.onnx, ort-wasm, ort.min.js)
+├── rules/             # DNR rulesets
+└── popup.html, blocked.html  # UI pages
 ```
 
 ## Setup
@@ -33,7 +44,7 @@ src/
    ```
 
 2. **Add your ONNX model:**
-   Place your `model.onnx` file in `src/model/` (expects input shape `[1, 3, 224, 224]`, output shape `[1, 3]` for [SFW, NSFW, NSFL] probabilities)
+   Place your `model.onnx` file in `src/vendor/` (expects input shape `[1, 3, 224, 224]`, output shape `[1, 3]` for [SFW, NSFW, NSFL] probabilities)
 
 3. **Build the extension:**
    ```bash
@@ -96,8 +107,8 @@ The extension uses `'wasm-unsafe-eval'` for onnxruntime-web's WASM compilation.
 
 ## Troubleshooting
 
-- **Model not loading**: Check that `model.onnx` is in `dist/model/` after build
-- **WASM errors**: Ensure `ort-wasm/` folder is copied to `dist/`
+- **Model not loading**: Check that `model.onnx` is in `dist/vendor/` after build
+- **WASM errors**: Ensure `ort-wasm/` folder is copied to `dist/vendor/`
 - **No classifications**: Check offscreen document console (DevTools → Offscreen documents)
 - **CSP errors**: Verify `content_security_policy` in manifest
 
