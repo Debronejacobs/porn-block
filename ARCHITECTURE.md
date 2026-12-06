@@ -206,7 +206,7 @@ insert, fail-closed on error.
 **5.1 Evaluation bench — cancelled.**
 The model creator has published the evaluation for
 `image-safety-classifier-xs`; both NSFW and NSFL thresholds are user-tuned
-constants in `content.js` (0.55 / 0.55 as of the P0+P1 fix; tune up if SFW media
+constants in `src/content/core.js` (NSFW 0.48 / NSFL 0.55; tune up if SFW media
 is falsely blocked).
 Drawn-content gap (anime/hentai): a small CLIP second
 head (zero-shot or linear probe) is built **only** if misses are observed
@@ -302,7 +302,7 @@ graph LR
     UI[popup / options / blocked.html] <--> BG
 ```
 
-- **content.js** — discovery, pre-blur, occlusion, sampling. Plain JS.
+- **content/** — 6 ordered classic-script files (`core` → `occlusion` → `discovery` → `sampler` → `backgrounds` → `init`) sharing one global scope; split from the former single `content.js`.
 - **background.js** — routing, DNR management (static chunks + user-block rules),
   stats. **Worker-death recovery:** ports sever when the worker dies; content
   scripts detect `onDisconnect`, re-send in-flight `reqId`s (idempotent —

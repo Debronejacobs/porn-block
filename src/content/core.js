@@ -1,0 +1,92 @@
+// PornBlock content script — core. Loads 1st of 6. Shared global scope with its siblings.
+// Provides: all constants, state, observers (io, mediaIo), verdictFromProbs, contextValid, isClassifiableUrl, declaredSize.
+// Depends on: none (first file; later files may reference these bindings).
+
+const MIN_W = 100;
+const MIN_H = 100;
+const PREBLUR_MIN = 100;
+const NSFW_THRESHOLD = 0.48; // user-tuned 2026-12: 0.48 (lowered from 0.55 after SFW media false-blocks); balance misses vs false blocks
+const NSFL_THRESHOLD = 0.55; // user-tuned 2026-12: 0.55
+
+// The one verdict rule, shared by every block site (image URLs, video
+// frames, video posters). NSFL (extreme) blocks on its threshold; NSFW
+// (sexual/porn) blocks on its threshold; everything else is SFW. No
+// top-class hair-trigger: a coin-flip NSFL-top on an uncertain frame
+// (e.g. a gory action-movie shot) must NOT block — only a confident NSFL
+// crossing the threshold does.
+function verdictFromProbs(probs) {
+  const [nsfl, nsfw] = probs;
+  if (nsfl >= NSFL_THRESHOLD) return "NSFL";
+  if (nsfw >= NSFW_THRESHOLD) return "NSFW";
+  return null;
+}
+
+const PROXIMITY = 400; // px beyond viewport where we start classifying
+
+const ANIMATED_RE = /\.(gif|webp|apng)($|[?#])/i; // animated formats -> frame sampler
+const DATA_URL_MAX = 4_000_000; // chars — beyond this the embedded payload is not worth classifying
+
+let enabled = true;
+chrome.storage.local.get({ enabled: true }, (v) => { enabled = v.enabled; });
+chrome.storage.onChanged.addListener((ch, area) => {
+  if (area !== "local" || !ch.enabled) return;
+  enabled = ch.enabled.newValue;
+  if (!enabled) revealAll();
+  else rearmMedia();
+});
+
+let ctxDead = false;
+function contextValid() {
+  if (ctxDead) return false;
+  try {
+    if (chrome.runtime?.id) return true;
+  } catch {}
+  ctxDead = true;
+  try { io.disconnect(); } catch {}
+  console.warn("[pornblock] extension was reloaded — refresh this page to resume");
+  return false;
+}
+
+const io = new IntersectionObserver((entries) => {
+  for (const e of entries) if (e.isIntersecting) consider(e.target);
+}, { rootMargin: PROXIMITY + "px" });
+
+let reqCounter = 0;
+const failedUrls = new Set(); // per-page dedup: don't re-classify URLs that failed
+
+function isClassifiableUrl(url) {
+  if (!url) return false;
+  // data: URLs are intentionally accepted: the offscreen document fetches
+  // them natively (no CORS), so base64-embedded media is classifiable too.
+  // SVGs without intrinsic dimensions can't be decoded by createImageBitmap —
+  // in practice they're icons/decorative art. Leave visible, don't classify.
+  if (/\.svg($|[?#])/i.test(url)) return false;
+  return true;
+}
+
+function declaredSize(img) {
+  const w = parseInt(img.getAttribute("width"), 10) || 0;
+  const h = parseInt(img.getAttribute("height"), 10) || 0;
+  return { w, h, known: w > 0 && h > 0 };
+}
+
+const observedRoots = new Set();
+
+const FRAME_CADENCE_MS = 3000; // fixed 3s sampling cadence
+const GIF_TIMESTAMPS_MS = [0, 1000, 3000]; // GIF frames sampled at t=0/1/3s
+const MAX_ACTIVE_SAMPLES = 2; // at most 2 videos sampled concurrently
+
+const mediaWatchers = new Set(); // elements with a live (or stoppable) sampler
+const activeSamples = new Set();  // reqIds in flight (bounded by MAX_ACTIVE_SAMPLES)
+const sampleQueue = [];          // { reqId, el, rank, job } — queued behind the cap
+
+const mediaRatios = new Map();
+const mediaIo = new IntersectionObserver((entries) => {
+  for (const e of entries) {
+    mediaRatios.set(e.target, { ratio: e.intersectionRatio });
+    if (e.isIntersecting) e.target.tagName === "CANVAS" ? startCanvasSampling(e.target) : startSampling(e.target);
+    else stopSampling(e.target);
+  }
+}, { rootMargin: PROXIMITY + "px" });
+
+const bgInflight = new Map(); // url -> Promise<verdict|null>

@@ -33,7 +33,13 @@ Then in Chrome: `chrome://extensions/` → Developer mode → Load unpacked → 
 
 ```
 src/
-├── content.js        # Content script — discovery, pre-blur, sampling, classification routing
+├── content/          # Content script (6 ordered classic-script files sharing global scope)
+│   ├── core.js            # Constants, state, observers, verdict rule
+│   ├── occlusion.js       # Occlude/reveal/block media functions
+│   ├── discovery.js       # Watch/process/route image and shadow-DOM discovery
+│   ├── sampler.js         # Video/GIF/canvas frame sampling + poster/blob paths
+│   ├── backgrounds.js     # CSS background-image discovery + classification
+│   └── init.js            # MutationObserver bootstrap + initial sweep
 ├── content.css       # Pending-blur + occlude styles
 ├── background.js     # Service worker — DNR management, message router, offscreen lifecycle
 ├── offscreen.js      # ONNX session + per-image/frame classification

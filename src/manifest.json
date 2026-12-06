@@ -19,7 +19,7 @@
   },
   "content_scripts": [{
     "matches": ["<all_urls>"],
-    "js": ["content.js"],
+    "js": ["content/core.js", "content/occlusion.js", "content/discovery.js", "content/sampler.js", "content/backgrounds.js", "content/init.js"],
     "css": ["content.css"],
     "run_at": "document_start",
     "all_frames": true
