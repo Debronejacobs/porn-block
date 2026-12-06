@@ -14,8 +14,8 @@ const NSFL_THRESHOLD = 0.55; // user-tuned 2026-12: 0.55
 const PERSIST_WINDOW = 3;
 const PERSIST_REQUIRED = 2;
 const DEGEN_PROBE = 32;      // downsample size for the luminance stats
-const DEGEN_MAX_MEAN = 12;   // mean lum below this => near-black
-const DEGEN_MIN_VAR = 250;   // variance below this => flat / no texture
+const DEGEN_MAX_MEAN = 8;    // mean<8 => black screen
+const DEGEN_MIN_VAR = 10;    // variance<10 (sigma ~3) => solid-color / empty frame
 const mediaWindows = new WeakMap(); // el -> number[] (last PERSIST_WINDOW verdicts, 1=hit)
 // The one verdict rule, shared by every block site (image URLs, video
 // frames, video posters). NSFL (extreme) blocks on its threshold; NSFW

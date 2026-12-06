@@ -325,7 +325,7 @@ function sendSample(msg, el, reqId, onDone) {
           } else {
             console.warn("[pornblock] frame classify failed:", res?.error || "no response");
             revealMedia(el); // no evidence, no meter - keep the element visible
-            stopSampling(el);
+            // transient failure — keep the element tracked; the 3s interval retries
           }
           job.complete();
         }, (e) => {
@@ -334,7 +334,7 @@ function sendSample(msg, el, reqId, onDone) {
           } else {
             console.warn("[pornblock] frame classify failed:", e?.message || e);
             revealMedia(el); // no verdict - don't leave it blurred
-            stopSampling(el);
+            // transient failure — keep the element tracked; the 3s interval retries
           }
           job.complete();
         });
