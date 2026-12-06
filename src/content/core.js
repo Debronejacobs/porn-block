@@ -7,7 +7,16 @@ const MIN_H = 100;
 const PREBLUR_MIN = 100;
 const NSFW_THRESHOLD = 0.55; // user-tuned 2026-12: 0.55 (raised from 0.48 to cut false blocks on SFW media); balance misses vs false blocks
 const NSFL_THRESHOLD = 0.55; // user-tuned 2026-12: 0.55
-
+// Video persistence + degenerate-frame gate (logic in sampler.js):
+// a video only stops after PERSIST_REQUIRED of the last PERSIST_WINDOW
+// samples are NSFW/NSFL; near-black or flat frames are skipped before
+// they reach the model. Luminance 0-255; variance per-pixel (max 65025).
+const PERSIST_WINDOW = 3;
+const PERSIST_REQUIRED = 2;
+const DEGEN_PROBE = 32;      // downsample size for the luminance stats
+const DEGEN_MAX_MEAN = 12;   // mean lum below this => near-black
+const DEGEN_MIN_VAR = 250;   // variance below this => flat / no texture
+const mediaWindows = new WeakMap(); // el -> number[] (last PERSIST_WINDOW verdicts, 1=hit)
 // The one verdict rule, shared by every block site (image URLs, video
 // frames, video posters). NSFL (extreme) blocks on its threshold; NSFW
 // (sexual/porn) blocks on its threshold; everything else is SFW. No

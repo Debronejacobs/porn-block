@@ -234,6 +234,12 @@ images on mid-tier hardware. IntersectionObserver priority applies to images
 - **Cache keys include the model version** (§7).
 - DRM (EME) is unreadable — accepted limitation, covered by the
   unclassifiable policy above.
+- **Video persistence:** a video only blocks after 2 of the last 3 samples
+  are NSFW/NSFL (constants `PERSIST_WINDOW=3`, `PERSIST_REQUIRED=2` in core.js);
+  one spiked frame is diluted by subsequent SFW samples.
+- **Degenerate-frame skip:** near-black or low-contrast frames (low mean luminance
+  or variance) are skipped before inference; detection constants `DEGEN_MAX_MEAN`,
+  `DEGEN_MIN_VAR` in core.js.
 
 ### Tier 2 Discovery Surfaces
 

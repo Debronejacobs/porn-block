@@ -2,6 +2,7 @@
 // Provides: stopSampling, sampleEligible, startSampling, drawFrame, gifFrame, watchCanvas, startCanvasSampling,
 // sendSample, pumpSamples, watchPoster, classifyPoster, watchMedia, watchBlobImg.
 // Fixed 3s cadence, at most 2 concurrent samples, most-visible first; unclassifiable ⇒ leave visible.
+// a video only blocks after 2-of-last-3 samples; degenerate frames are skipped.
 
 function stopSampling(el) {
   if (el.dataset.nsfwSampleTimer) {
@@ -42,6 +43,7 @@ function startSampling(el) {
     if (el.poster && isClassifiableUrl(el.poster)) return;
     try {
       const dataUrl = drawFrame(el);
+      if (!dataUrl) return; // degenerate frame — skip; interval re-checks once it plays
       const reqId = "f" + ++reqCounter;
       el.dataset.nsfwSampleReq = reqId;
       el.dataset.nsfwPausedFrame = "1";
@@ -133,12 +135,44 @@ function startSampling(el) {
     }
   }, FRAME_CADENCE_MS));
 }
+// Sliding-window persistence: push this sample's verdict for el and report
+// whether the video should block now.
+function mediaConfirmed(el, isHit) {
+  let w = mediaWindows.get(el) || [];
+  w.push(isHit ? 1 : 0);
+  if (w.length > PERSIST_WINDOW) w = w.slice(-PERSIST_WINDOW);
+  mediaWindows.set(el, w);
+  return w.reduce((a, b) => a + b, 0) >= PERSIST_REQUIRED;
+}
+
+// True when the frame is degenerate (near-black or low-contrast: buffering,
+// fades, flat fills) and must not reach the model. getImageData throws
+// SecurityError on a tainted canvas — propagates to the caller's existing
+// catch, same as toDataURL did before.
+function isDegenerateFrame(ctx) {
+  const p = document.createElement("canvas");
+  p.width = DEGEN_PROBE; p.height = DEGEN_PROBE;
+  const pc = p.getContext("2d");
+  pc.drawImage(ctx.canvas, 0, 0, DEGEN_PROBE, DEGEN_PROBE); // taints the probe too
+  const d = pc.getImageData(0, 0, DEGEN_PROBE, DEGEN_PROBE).data;
+  let sum = 0, sumsq = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    const lum = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    sum += lum; sumsq += lum * lum;
+  }
+  const n = d.length / 4;
+  const mean = sum / n;
+  const variance = sumsq / n - mean * mean;
+  return mean < DEGEN_MAX_MEAN || variance < DEGEN_MIN_VAR;
+}
 
 function drawFrame(video) {
   const c = document.createElement("canvas");
   c.width = video.videoWidth || video.clientWidth || MIN_W;
   c.height = video.videoHeight || video.clientHeight || MIN_H;
-  c.getContext("2d").drawImage(video, 0, 0, c.width, c.height);
+  const ctx = c.getContext("2d");
+  ctx.drawImage(video, 0, 0, c.width, c.height);
+  if (isDegenerateFrame(ctx)) return null; // blank / buffering / fade — skip
   return c.toDataURL("image/jpeg", 0.8); // throws SecurityError on a tainted canvas
 }
 
@@ -263,15 +297,20 @@ function sendSample(msg, el, reqId, onDone) {
               { NSFL: nsfl.toFixed(3), NSFW: nsfw.toFixed(3), SFW: res.probs[2].toFixed(3) },
               "frame", el.tagName, msg.kind);
             if (verdict) {
-              // A verdict that lands after the user disabled the extension
-              // must not re-block what revealAll() just restored.
-              if (enabled) {
-                if (el.tagName === "VIDEO") blockMedia(el, verdict); // fully kill the video
-                else occlude(el, verdict);                            // darken img/gif
+              if (enabled && el.tagName === "VIDEO") {
+                // Persistence: one spiked / degenerate frame must not stop a playing
+                // video. Require PERSIST_REQUIRED of the last PERSIST_WINDOW samples.
+                if (mediaConfirmed(el, true)) { blockMedia(el, verdict); stopSampling(el); }
+                // not confirmed yet: keep sampling — the 3s tick confirms or dilutes
+              } else if (enabled) {
+                occlude(el, verdict); stopSampling(el); // img/gif/canvas: single sample
+              } else {
+                stopSampling(el); // extension disabled: stop re-classifying
               }
-              stopSampling(el);
+            } else {
+              if (el.tagName === "VIDEO") mediaConfirmed(el, false); // dilute the window
+              el.classList.remove("nsfw-pending"); // SFW — stay visible, keep sampling
             }
-            else el.classList.remove("nsfw-pending"); // SFW — stay visible, keep sampling
           } else if (res?.unclassifiable) {
             // Undecodable on the offscreen side: leave visible, never retry.
             el.dataset.nsfwUnclassifiable = "1";
