@@ -37,5 +37,17 @@ if (document.documentElement) {
 
 sweep();
 document.addEventListener("DOMContentLoaded", sweep, { once: true });
+// Periodic rescan: the MutationObserver only fires on added nodes, so any
+// <img>/<video>/<canvas> that slips through (late SPA insert, re-initialized
+// content-script context, shadow root attaching between observer passes)
+// must be caught here. Idempotent via dataset guards + observedRoots set.
+const RESCAN_MS = 2000;
+setInterval(() => {
+  if (document.hidden) return; // background tab: don't burn CPU
+  const before = mediaWatchers.size;
+  sweep();
+  if (mediaWatchers.size > before)
+    console.log("[pb-debug] periodic rescan caught new media, now tracking", mediaWatchers.size);
+}, RESCAN_MS);
 
 console.log("[pornblock] content script loaded (pre-blur + darken-on-verdict)");
