@@ -61,7 +61,7 @@ function startSampling(el) {
       } catch (e) {
         if (e instanceof DOMException && e.name === "SecurityError") {
           el.dataset.nsfwUnclassifiable = "1"; // cross-origin tainted
-          console.debug("[pornblock] unclassifiable: cross-origin tainted <video>, leaving visible");
+          console.warn("[pb-debug] SECURITY-ERROR on frame capture: video marked unclassifiable, sampling STOPPED (cross-origin / tainted source)");
           revealMedia(el);
           stopSampling(el);
           return;
@@ -73,17 +73,19 @@ function startSampling(el) {
       }
     }
   }
+  console.log("[pb-debug] sampling ARMED for", el.tagName, el.id || el.className || "(no id)", "src=", (el.currentSrc || el.src || "(none)").slice(0, 80));
   el.dataset.nsfwSampleTimer = String(setInterval(() => {
-    if (!el.isConnected) { stopSampling(el); return; } // removed from the page
-    if (el.dataset.nsfwOccluded) { stopSampling(el); return; }
-    if (!sampleEligible(el)) return; // unclassifiable / in flight — tick skipped
-    if (el.tagName === "VIDEO" && (el.paused || el.readyState < 2)) return; // paused: tick skipped
+    if (!el.isConnected) { console.log("[pb-debug] tick skip: element detached"); stopSampling(el); return; } // removed from the page
+    if (el.dataset.nsfwOccluded) { console.log("[pb-debug] tick stop: already occluded"); stopSampling(el); return; }
+    if (!sampleEligible(el)) { console.log("[pb-debug] tick skip: ineligible", { unclassifiable: el.dataset.nsfwUnclassifiable, inFlight: el.dataset.nsfwSampleReq, blobWatch: el.dataset.nsfwBlobWatch }); return; }
+    if (el.tagName === "VIDEO" && (el.paused || el.readyState < 2)) { console.log("[pb-debug] tick skip: paused=" + el.paused + " readyState=" + el.readyState + " (no decodable frame yet)"); return; }
     const kind = el.tagName === "VIDEO" ? "video" : "gif";
     const ts = kind === "gif"
       ? GIF_TIMESTAMPS_MS[(Number(el.dataset.nsfwGifTick) || 0) % GIF_TIMESTAMPS_MS.length]
       : Math.round(performance.now());
     const finish = (dataUrl) => {
-      if (!dataUrl || !sampleEligible(el)) return;
+      if (!dataUrl) { console.log("[pb-debug] sample skipped: degenerate/empty frame"); return; }
+      if (!sampleEligible(el)) return;
       const reqId = "f" + ++reqCounter;
       el.dataset.nsfwSampleReq = reqId;
       sendSample({
@@ -101,7 +103,7 @@ function startSampling(el) {
       } catch (e) {
         if (e instanceof DOMException && e.name === "SecurityError") {
           el.dataset.nsfwUnclassifiable = "1"; // leave visible, never retry this source
-          console.debug("[pornblock] unclassifiable: cross-origin tainted <video>, leaving visible");
+          console.warn("[pb-debug] SECURITY-ERROR on frame capture: video marked unclassifiable, sampling STOPPED (cross-origin / tainted source)");
           revealMedia(el);
           stopSampling(el);
         } else {
@@ -168,7 +170,9 @@ function isDegenerateFrame(ctx) {
   const n = d.length / 4;
   const mean = sum / n;
   const variance = sumsq / n - mean * mean;
-  return mean < DEGEN_MAX_MEAN || variance < DEGEN_MIN_VAR;
+  const degen = mean < DEGEN_MAX_MEAN || variance < DEGEN_MIN_VAR;
+  if (degen) console.log("[pb-debug] frame deemed degenerate: mean=" + mean.toFixed(1) + " var=" + variance.toFixed(1));
+  return degen;
 }
 
 function drawFrame(video) {
@@ -372,6 +376,7 @@ function pumpSamples() {
 // play. Posters are often set AFTER the element is inserted (lazy players),
 // so if there isn't one yet we wait for it rather than giving up.
 function watchPoster(video) {
+  console.log("[pb-debug] video poster:", video.poster || "(none)");
   const url = video.poster;
   if (isClassifiableUrl(url)) {
     classifyPoster(video, url);
@@ -438,6 +443,7 @@ function watchMedia(el) {
     }
     el.classList.add("nsfw-pending"); // blur while undetermined, like images
   }
+  console.log("[pb-debug] watch media:", el.tagName, "src=", (el.currentSrc || el.src || "(none)").slice(0, 80), "paused=", el.paused, "readyState=", el.readyState);
   el.addEventListener("play", () => startSampling(el));
   el.addEventListener("pause", () => stopSampling(el));
   el.addEventListener("ended", () => stopSampling(el));
