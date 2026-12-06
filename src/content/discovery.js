@@ -1,6 +1,7 @@
 // PornBlock content script — discovery. Loads 3rd of 6. Depends on core.js, occlusion.js.
 // Provides: watch, armSrcObserver, handleImg, onLoaded, consider, allRoots, processRoot, attachShadowRoot, checkShadowRoot, routeImg, sweep.
 // Routes <img> to URL-path or frame-sampler; <video>/<canvas> to sampler; CSS backgrounds to backgrounds module.
+const pendingTimeouts = new Map(); // img element -> timeout id (10s unblur for below-viewport images)
 
 function watch(img) {
   if (img.dataset.nsfwWatch === "done") return;
@@ -80,6 +81,12 @@ function handleImg(img) {
   const { w, h, known } = declaredSize(img);
   if (enabled && contextValid() && (!known || (w >= PREBLUR_MIN && h >= PREBLUR_MIN))) {
     img.classList.add("nsfw-pending");
+    pendingTimeouts.set(img, setTimeout(() => {
+      if (img.classList.contains("nsfw-pending") && !img.dataset.nsfwOccluded) {
+        img.classList.remove("nsfw-pending");
+      }
+      pendingTimeouts.delete(img);
+    }, 10000));
   }
 
   io.observe(img);
@@ -162,11 +169,23 @@ function consider(img) {
     return;
   }
   img.classList.add("nsfw-pending");
+  if (!img.dataset.nsfwOccluded) {
+    pendingTimeouts.set(img, setTimeout(() => {
+      if (img.classList.contains("nsfw-pending") && !img.dataset.nsfwOccluded) {
+        img.classList.remove("nsfw-pending");
+      }
+      pendingTimeouts.delete(img);
+    }, 10000));
+  }
 
   const reqId = "r" + ++reqCounter;
   try {
     chrome.runtime.sendMessage({ type: "CLASSIFY_URL", url, reqId })
       .then((res) => {
+        if (pendingTimeouts.has(img)) {
+          clearTimeout(pendingTimeouts.get(img));
+          pendingTimeouts.delete(img);
+        }
         if (!res || !res.ok) {
           // Unclassifiable (undecodable, non-image content, fetch failure):
           // Per ARCHITECTURE §5.3 — unclassifiable + low prior ⇒ leave visible.

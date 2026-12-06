@@ -91,6 +91,7 @@ function tagBlockedContainer(el) {
     const sem = /^(article|section|li|figure|main)$/i.test(c.tagName);
     if (hasId || role === "article" || role === "listitem" || role === "group" || sem) {
       c.dataset.pbContainerBlocked = "1";
+      c.dataset.pbContainerBlockedAt = String(Date.now());
       return;
     }
     c = c.parentElement;
@@ -98,7 +99,10 @@ function tagBlockedContainer(el) {
   }
   let f = el;
   for (let i = 0; i < 4 && f.parentElement; i++) f = f.parentElement;
-  if (f !== el) f.dataset.pbContainerBlocked = "1";
+  if (f !== el) {
+    f.dataset.pbContainerBlocked = "1";
+    f.dataset.pbContainerBlockedAt = String(Date.now());
+  }
 }
 
 // Make a <video> unplayable FOR REAL. A one-shot pause()+muted gets overridden
@@ -172,7 +176,10 @@ function revealAll() {
       delete i.dataset.nsfwPosterReq;
       delete i.dataset.nsfwOccluded;
     });
-    r.querySelectorAll("[data-pb-container-blocked]").forEach((e) => delete e.dataset.pbContainerBlocked);
+    r.querySelectorAll("[data-pb-container-blocked]").forEach((e) => {
+      delete e.dataset.pbContainerBlocked;
+      delete e.dataset.pbContainerBlockedAt;
+    });
     r.querySelectorAll(".nsfw-occluder").forEach((o) => o.remove());
     r.querySelectorAll(".nsfw-indicator").forEach((o) => o.remove());
   }

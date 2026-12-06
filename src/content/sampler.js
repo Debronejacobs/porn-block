@@ -445,10 +445,21 @@ function watchMedia(el) {
   if (el.tagName === "VIDEO") watchPoster(el); // NSFW posters block even unplayed
   // Structural block: same container as a confirmed NSFW video -> block any
   // replacement <video> (seek / player re-create) immediately, no re-sampling.
-  if (el.tagName === "VIDEO" && el.closest?.("[data-pb-container-blocked]")) {
-    blockMedia(el, "NSFW");
-    mediaWatchers.delete(el);
-    return;
+  // Container blocks expire after 30s to avoid poisoning YouTube containers
+  // that hold multiple videos.
+  const container = el.closest?.("[data-pb-container-blocked]");
+  if (container) {
+    const blockedAt = Number(container.dataset.pbContainerBlockedAt);
+    const age = Date.now() - blockedAt;
+    if (age > 30000) {
+      // Container block expired: remove the stale flag and fall through to normal sampling.
+      delete container.dataset.pbContainerBlocked;
+      delete container.dataset.pbContainerBlockedAt;
+    } else {
+      blockMedia(el, "NSFW");
+      mediaWatchers.delete(el);
+      return;
+    }
   }
   startSampling(el); // already playing + visible: start on the 3s cadence now
 }
