@@ -1,7 +1,7 @@
 /* Applied the moment an <img> enters the DOM — blurs pixels while the image
    is pending analysis. SFW verdicts reveal the image normally; NSFW/NSFL
    verdicts are fully darkened by the content script (occlude()). */
-.nsfw-mvp-pending {
+.nsfw-pending {
   filter: blur(28px) !important;
 }
 

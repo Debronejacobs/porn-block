@@ -111,14 +111,14 @@ No text model, no keyword/flag priors; video cadence is a fixed constant.
 
 > Frames feed element occlusion only — no page-level NSFW-rate block meter.
 
-- [ ] Video sampler: IntersectionObserver + `playing` state →
+- [x] Video sampler: IntersectionObserver + `playing` state →
   `canvas.drawImage(video)` → `toDataURL("image/jpeg")` → `CLASSIFY_FRAME`
-- [ ] Catch `SecurityError` (cross-origin direct) → classify `UNCLASSIFIABLE`
+- [x] Catch `SecurityError` (cross-origin direct) → classify `UNCLASSIFIABLE`
   → leave the element visible (never evidence); cadence stays fixed
-- [ ] Concurrency cap: 2 videos, most-visible first
-- [ ] Each NSFW/NSFL frame keeps *that element* occluded (page + other content stay alive)
-- [ ] GIFs: `ImageDecoder` frames at t=0, 1s, 3s
-- [ ] Fixed cadence: 3s (no adaptive tiers)
+- [x] Concurrency cap: 2 videos, most-visible first
+- [x] Each NSFW/NSFL frame keeps *that element* occluded (page + other content stay alive)
+- [x] GIFs: `ImageDecoder` frames at t=0, 1s, 3s
+- [x] Fixed cadence: 3s (no adaptive tiers)
 
 ---
 

@@ -1,3 +1,5 @@
+> DEPRECATED — superseded by ARCHITECTURE.md. This file describes the original MVP test-harness spec; cancelled tiers/bench/allowlist sections are historical. Keep for reference only.
+
 # SPECIFICATION — NSFW Model Test Extension (MVP)
 
 **Document type:** Build specification for a minimal Chrome extension

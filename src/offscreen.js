@@ -1,5 +1,5 @@
 // Offscreen document: loads the ONNX model once and classifies image URLs.
-// Same loading / preprocessing as the working page demo (new.html).
+// Loads the ONNX model once per browser session; classifies image URLs (offscreen fetch, host permissions) and in-page sampled frames.
 
 const MODEL_URL = chrome.runtime.getURL("vendor/model.onnx");
 const INPUT_SIZE = 224;

@@ -7,8 +7,8 @@
 const MIN_W = 100;
 const MIN_H = 100;
 const PREBLUR_MIN = 100;
-const NSFW_THRESHOLD = 0.48; // user-tuned: balances misses vs false blocks; history 0.5 -> 0.6 (false blocks) -> 0.55
-const NSFL_THRESHOLD = 0.55; // user-tuned: balances misses vs false blocks; history 0.5 -> 0.6 (false blocks) -> 0.55
+const NSFW_THRESHOLD = 0.48; // user-tuned 2026-12: 0.48 (lowered from 0.55 after SFW media false-blocks); balance misses vs false blocks
+const NSFL_THRESHOLD = 0.55; // user-tuned 2026-12: 0.55
 // The one verdict rule, shared by every block site (image URLs, video
 // frames, video posters). NSFL (extreme) blocks on its threshold; NSFW
 // (sexual/porn) blocks on its threshold; everything else is SFW. No
@@ -148,12 +148,12 @@ function handleImg(img) {
   // Pre-blur before first paint: unknown size, or big enough to matter.
   const { w, h, known } = declaredSize(img);
   if (enabled && contextValid() && (!known || (w >= PREBLUR_MIN && h >= PREBLUR_MIN))) {
-    img.classList.add("nsfw-mvp-pending");
+    img.classList.add("nsfw-pending");
   }
 
   io.observe(img);
   img.addEventListener("load", () => onLoaded(img));
-  img.addEventListener("error", () => img.classList.remove("nsfw-mvp-pending"));
+  img.addEventListener("error", () => img.classList.remove("nsfw-pending"));
   if (img.complete) onLoaded(img);
 }
 
@@ -162,7 +162,7 @@ function onLoaded(img) {
 
   // Broken/unloadable in the page itself — nothing to classify.
   if (img.complete && img.naturalWidth === 0) {
-    img.classList.remove("nsfw-mvp-pending");
+    img.classList.remove("nsfw-pending");
     if (!img.dataset.nsfwClassified) img.dataset.nsfwClassified = img.currentSrc || img.src;
     return;
   }
@@ -171,13 +171,13 @@ function onLoaded(img) {
   // Tiny images: max(dim1, dim2) < MIN_W (decorative/small, no classification needed)
   if (img.naturalWidth && img.naturalHeight &&
       Math.max(img.naturalWidth, img.naturalHeight) < MIN_W) {
-    img.classList.remove("nsfw-mvp-pending");
+    img.classList.remove("nsfw-pending");
     if (!img.dataset.nsfwClassified) img.dataset.nsfwClassified = img.currentSrc || img.src;
     return;
   }
 
   // Keep it blurred until a verdict arrives.
-  if (!img.dataset.nsfwOccluded) img.classList.add("nsfw-mvp-pending");
+  if (!img.dataset.nsfwOccluded) img.classList.add("nsfw-pending");
 
   // Classify now only if near the viewport; otherwise IO will trigger later.
   const r = img.getBoundingClientRect();
@@ -200,7 +200,7 @@ function consider(img) {
 
   // Broken/unloadable in the page itself — nothing to classify
   if (img.complete && img.naturalWidth === 0) {
-    img.classList.remove("nsfw-mvp-pending");
+    img.classList.remove("nsfw-pending");
     if (!img.dataset.nsfwClassified) img.dataset.nsfwClassified = url;
     return;
   }
@@ -209,7 +209,7 @@ function consider(img) {
   // Tiny images: max(dim1, dim2) < MIN_W (decorative/small, no classification needed)
   if (img.naturalWidth && img.naturalHeight &&
       Math.max(img.naturalWidth, img.naturalHeight) < MIN_W) {
-    img.classList.remove("nsfw-mvp-pending");
+    img.classList.remove("nsfw-pending");
     img.dataset.nsfwClassified = url;
     return;
   }
@@ -220,7 +220,7 @@ function consider(img) {
   // trips don't spam retries.
   if (url.startsWith("data:") && url.length > DATA_URL_MAX) {
     img.dataset.nsfwClassified = url;
-    img.classList.remove("nsfw-mvp-pending"); // release the fail-closed blur
+    img.classList.remove("nsfw-pending"); // release the fail-closed blur
     console.debug("[pornblock] data: payload > DATA_URL_MAX, leaving visible:", url.length + " chars");
     return;
   }
@@ -228,10 +228,10 @@ function consider(img) {
   img.dataset.nsfwClassified = url;
   // Skip URLs that already failed on this page (the 3× mapquest SVG spam)
   if (failedUrls.has(url)) {
-    img.classList.remove("nsfw-mvp-pending");
+    img.classList.remove("nsfw-pending");
     return;
   }
-  img.classList.add("nsfw-mvp-pending");
+  img.classList.add("nsfw-pending");
 
   const reqId = "r" + ++reqCounter;
   try {
@@ -242,11 +242,11 @@ function consider(img) {
           // Per ARCHITECTURE §5.3 — unclassifiable + low prior ⇒ leave visible.
           // Text priors don't exist yet, so everything is low-prior for now.
           if (res?.unclassifiable) {
-            img.classList.remove("nsfw-mvp-pending");
+            img.classList.remove("nsfw-pending");
             console.debug("[pornblock] unclassifiable, leaving visible:", url);
           } else {
             console.warn("[pornblock] classify failed:", res?.error || "no response", url);
-            img.classList.remove("nsfw-mvp-pending");
+            img.classList.remove("nsfw-pending");
           }
           // Dedup: don't re-classify URLs that already failed on this page
           failedUrls.add(url);
@@ -262,11 +262,11 @@ function consider(img) {
           url
         );
         if (verdict && enabled) occlude(img, verdict);
-        else img.classList.remove("nsfw-mvp-pending"); // SFW — render normally
+        else img.classList.remove("nsfw-pending"); // SFW — render normally
       })
       .catch((e) => {
         console.warn("[pornblock] classify failed:", e?.message || e);
-        img.classList.remove("nsfw-mvp-pending"); // offscreen died - don't leave it blurred
+        img.classList.remove("nsfw-pending"); // offscreen died - don't leave it blurred
       });
   } catch (e) {
     // sendMessage throws synchronously when the context is invalidated
@@ -278,7 +278,7 @@ function consider(img) {
 // a hover label so the block is discoverable without leaking content.
 function attachIndicator(el, verdict) {
   const indicator = document.createElement("div");
-  indicator.className = "nsfw-mvp-indicator";
+  indicator.className = "nsfw-indicator";
   indicator.style.cssText = `
     position: absolute;
     inset: 0;
@@ -315,14 +315,14 @@ function attachIndicator(el, verdict) {
 // "Unclassifiable => leave visible": release the fail-closed blur. Every terminal
 // path that does NOT occlude (unclassifiable, SFW, fetch/decode failure) must call
 // this - otherwise a blurred element is left permanently covered.
-function revealMedia(el) { el.classList.remove("nsfw-mvp-pending"); }
+function revealMedia(el) { el.classList.remove("nsfw-pending"); }
 
 // Darken-only block for <img> (static images + GIFs): solid black, no
 // pixels, no silhouette, layout-preserving.
 function occlude(el, verdict) {
   if (el.dataset.nsfwOccluded) return;
   el.dataset.nsfwOccluded = verdict;
-  el.classList.remove("nsfw-mvp-pending");
+  el.classList.remove("nsfw-pending");
   el.style.filter = "brightness(0)";
   el.style.transition = "filter 0.2s ease";
   el.style.pointerEvents = "none"; // prevent interaction
@@ -335,7 +335,7 @@ function occlude(el, verdict) {
 function blockMedia(el, verdict) {
   if (el.dataset.nsfwOccluded) return;
   el.dataset.nsfwOccluded = verdict;
-  el.classList.remove("nsfw-mvp-pending");
+  el.classList.remove("nsfw-pending");
 
   el.dataset.nsfwBlockSrc = el.getAttribute("src") || "";
   el.dataset.nsfwBlockPoster = el.getAttribute("poster") || "";
@@ -396,7 +396,7 @@ function restoreMedia(el) {
 
 function revealAll() {
   for (const r of allRoots()) {
-    r.querySelectorAll(".nsfw-mvp-pending").forEach((i) => i.classList.remove("nsfw-mvp-pending"));
+    r.querySelectorAll(".nsfw-pending").forEach((i) => i.classList.remove("nsfw-pending"));
     r.querySelectorAll("[data-nsfw-occluded]").forEach((i) => {
       i.style.filter = "";
       i.style.pointerEvents = "";
@@ -419,8 +419,8 @@ function revealAll() {
       delete i.dataset.nsfwPosterReq;
       delete i.dataset.nsfwOccluded;
     });
-    r.querySelectorAll(".nsfw-mvp-occluder").forEach((o) => o.remove());
-    r.querySelectorAll(".nsfw-mvp-indicator").forEach((o) => o.remove());
+    r.querySelectorAll(".nsfw-occluder").forEach((o) => o.remove());
+    r.querySelectorAll(".nsfw-indicator").forEach((o) => o.remove());
   }
   for (const el of mediaWatchers) {
     stopSampling(el);
@@ -574,6 +574,7 @@ function startSampling(el) {
         stopSampling(el);
       } else {
         console.warn("[pornblock] frame capture failed:", e?.message || e);
+        revealMedia(el);
       }
     }
     return;
@@ -611,6 +612,7 @@ function startSampling(el) {
           stopSampling(el);
         } else {
           console.warn("[pornblock] frame capture failed:", e?.message || e);
+          revealMedia(el);
         }
       }
     } else {
@@ -782,7 +784,7 @@ function sendSample(msg, el, reqId, onDone) {
               }
               stopSampling(el);
             }
-            else el.classList.remove("nsfw-mvp-pending"); // SFW — stay visible, keep sampling
+            else el.classList.remove("nsfw-pending"); // SFW — stay visible, keep sampling
           } else if (res?.unclassifiable) {
             // Undecodable on the offscreen side: leave visible, never retry.
             el.dataset.nsfwUnclassifiable = "1";
@@ -873,7 +875,7 @@ function watchPoster(video) {
 // on a NSFW/NSFL verdict.
 function classifyPoster(video, url) {
   if (video.dataset.nsfwPosterReq) return;
-  video.classList.add("nsfw-mvp-pending"); // fail-closed: blur until verdict
+  video.classList.add("nsfw-pending"); // fail-closed: blur until verdict
   const reqId = "p" + ++reqCounter;
   video.dataset.nsfwPosterReq = reqId;
   try {
@@ -883,23 +885,23 @@ function classifyPoster(video, url) {
         if (!res || !res.ok) {
           if (res?.unclassifiable)
             console.debug("[pornblock] poster unclassifiable, leaving visible:", url);
-          video.classList.remove("nsfw-mvp-pending");
+          revealMedia(video);
           return;
         }
         const verdict = verdictFromProbs(res.probs);
         console.log("[pornblock]", verdict || "SFW", res.ms + "ms", "poster", url);
         if (verdict && enabled) blockMedia(video, verdict);
-        else video.classList.remove("nsfw-mvp-pending"); // SFW poster — reveal
+        else revealMedia(video); // SFW poster — reveal
       })
       .catch((e) => {
         console.warn("[pornblock] poster classify failed:", e?.message || e);
         delete video.dataset.nsfwPosterReq;
-        video.classList.remove("nsfw-mvp-pending");
+        revealMedia(video);
       });
   } catch (e) {
     contextValid();
     delete video.dataset.nsfwPosterReq;
-    video.classList.remove("nsfw-mvp-pending");
+    revealMedia(video);
   }
 }
 
@@ -914,7 +916,7 @@ function watchMedia(el) {
       mediaWatchers.delete(el);
       return;
     }
-    el.classList.add("nsfw-mvp-pending"); // blur while undetermined, like images
+    el.classList.add("nsfw-pending"); // blur while undetermined, like images
   }
   el.addEventListener("play", () => startSampling(el));
   el.addEventListener("pause", () => stopSampling(el));
@@ -936,7 +938,7 @@ async function watchBlobImg(img) {
   if (img.dataset.nsfwBlobWatch) return;
   img.dataset.nsfwBlobWatch = "1";
   mediaWatchers.add(img);
-  img.classList.add("nsfw-mvp-pending"); // fail-closed until the verdict lands
+  img.classList.add("nsfw-pending"); // fail-closed until the verdict lands
 
   let w = img.naturalWidth, h = img.naturalHeight;
   try { await img.decode?.(); } catch {}
@@ -1151,7 +1153,7 @@ function bgCaptureBlob(url) {
 // `enabled` guard mirrors sendSample(): a late verdict after revealAll()
 // (extension disabled) must not re-occlude restored elements.
 function watchBackground(el, urls) {
-  el.classList.add("nsfw-mvp-pending");
+  el.classList.add("nsfw-pending");
   let open = urls.length, blocked = false;
   for (const url of urls) bgSettle(url).then((verdict) => {
     if (verdict && !blocked && enabled) {
