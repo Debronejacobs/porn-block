@@ -443,6 +443,13 @@ function watchMedia(el) {
   el.addEventListener("ended", () => stopSampling(el));
   mediaIo.observe(el);
   if (el.tagName === "VIDEO") watchPoster(el); // NSFW posters block even unplayed
+  // Structural block: same container as a confirmed NSFW video -> block any
+  // replacement <video> (seek / player re-create) immediately, no re-sampling.
+  if (el.tagName === "VIDEO" && el.closest?.("[data-pb-container-blocked]")) {
+    blockMedia(el, "NSFW");
+    mediaWatchers.delete(el);
+    return;
+  }
   startSampling(el); // already playing + visible: start on the 3s cadence now
 }
 

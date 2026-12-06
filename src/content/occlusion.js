@@ -70,11 +70,35 @@ function blockMedia(el, verdict) {
   el.dataset.nsfwBlockControls = el.hasAttribute("controls") ? "1" : "";
   el.dataset.nsfwBlockAutoplay = el.hasAttribute("autoplay") ? "1" : "";
   neutralizeMedia(el); // kill playback + audio, and stop the page reviving it
+  tagBlockedContainer(el); // sticky: block any replacement element in this container
 
   el.style.filter = "brightness(0)";
   el.style.transition = "filter 0.2s ease";
   el.style.pointerEvents = "none"; // no playing, no scrubbing
   attachIndicator(el, verdict);
+}
+// Tag a stable ancestor of a blocked <video> so any replacement element
+// appearing in the same container (e.g. after a seek / player re-create) is
+// neutralized immediately without re-running inference.
+// Walk up for a container that looks like a logical unit (id / data-id /
+// semantic block tag); fall back to ~4 levels up. Idempotent: blockMedia()
+// already returns early when already occluded, so this runs once per block.
+function tagBlockedContainer(el) {
+  let c = el.parentElement, up = 0;
+  while (c && up < 6) {
+    const hasId = c.id || c.dataset.id || c.dataset.testid || c.dataset.postId;
+    const role = c.getAttribute("role");
+    const sem = /^(article|section|li|figure|main)$/i.test(c.tagName);
+    if (hasId || role === "article" || role === "listitem" || role === "group" || sem) {
+      c.dataset.pbContainerBlocked = "1";
+      return;
+    }
+    c = c.parentElement;
+    up++;
+  }
+  let f = el;
+  for (let i = 0; i < 4 && f.parentElement; i++) f = f.parentElement;
+  if (f !== el) f.dataset.pbContainerBlocked = "1";
 }
 
 // Make a <video> unplayable FOR REAL. A one-shot pause()+muted gets overridden
@@ -95,6 +119,7 @@ function neutralizeMedia(el) {
   el.pause();
   el.controls = false;
   el.removeAttribute("src");
+  el.srcObject = null; // kill MediaSource-extensions handle (MSE / blob players)
   el.removeAttribute("poster");
   el.removeAttribute("preload");
   el.removeAttribute("autoplay");
@@ -147,6 +172,7 @@ function revealAll() {
       delete i.dataset.nsfwPosterReq;
       delete i.dataset.nsfwOccluded;
     });
+    r.querySelectorAll("[data-pb-container-blocked]").forEach((e) => delete e.dataset.pbContainerBlocked);
     r.querySelectorAll(".nsfw-occluder").forEach((o) => o.remove());
     r.querySelectorAll(".nsfw-indicator").forEach((o) => o.remove());
   }
