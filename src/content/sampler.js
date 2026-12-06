@@ -36,37 +36,42 @@ function startSampling(el) {
   const near = r.top < innerHeight + PROXIMITY && r.bottom > -PROXIMITY &&
                r.left < innerWidth + PROXIMITY && r.right > -PROXIMITY;
   if (el.tagName === "VIDEO" && el.paused && el.readyState >= 2) {
-    if (!near) return; // not near yet — mediaIo will re-trigger startSampling; interval ticks skip paused anyway
-    // one-shot paused frame below (already inside near branch)
-    if (el.dataset.nsfwPosterReq) return;
-    if (el.dataset.nsfwPausedFrame) return;
-    if (el.poster && isClassifiableUrl(el.poster)) return;
-    try {
-      const dataUrl = drawFrame(el);
-      if (!dataUrl) return; // degenerate frame — skip; interval re-checks once it plays
-      const reqId = "f" + ++reqCounter;
-      el.dataset.nsfwSampleReq = reqId;
-      el.dataset.nsfwPausedFrame = "1";
-      sendSample({
-        type: "CLASSIFY_FRAME",
-        reqId,
-        videoId: el.id || reqId,
-        kind: "video",
-        dataUrl,
-        ts: Math.round(performance.now()),
-      }, el, reqId, () => { delete el.dataset.nsfwSampleReq; });
-    } catch (e) {
-      if (e instanceof DOMException && e.name === "SecurityError") {
-        el.dataset.nsfwUnclassifiable = "1"; // cross-origin tainted
-        console.debug("[pornblock] unclassifiable: cross-origin tainted <video>, leaving visible");
-        revealMedia(el);
-        stopSampling(el);
-      } else {
-        console.warn("[pornblock] frame capture failed:", e?.message || e);
-        revealMedia(el);
+    if (!near) { /* fall through: arm the interval so the first real frame is sampled when it plays */ }
+    else if (el.dataset.nsfwPosterReq) { /* fall through: poster check pending, retry later */ }
+    else if (el.dataset.nsfwPausedFrame) { /* fall through: already sampled, interval will re-check */ }
+    else if (el.poster && isClassifiableUrl(el.poster)) { /* fall through: poster owns the unplayed signal, leave visible */ }
+    else {
+      try {
+        const dataUrl = drawFrame(el);
+        if (!dataUrl) { /* fall through: degenerate frame, interval re-checks once it plays */ }
+        else {
+          const reqId = "f" + ++reqCounter;
+          el.dataset.nsfwSampleReq = reqId;
+          el.dataset.nsfwPausedFrame = "1";
+          sendSample({
+            type: "CLASSIFY_FRAME",
+            reqId,
+            videoId: el.id || reqId,
+            kind: "video",
+            dataUrl,
+            ts: Math.round(performance.now()),
+          }, el, reqId, () => { delete el.dataset.nsfwSampleReq; });
+          return;
+        }
+      } catch (e) {
+        if (e instanceof DOMException && e.name === "SecurityError") {
+          el.dataset.nsfwUnclassifiable = "1"; // cross-origin tainted
+          console.debug("[pornblock] unclassifiable: cross-origin tainted <video>, leaving visible");
+          revealMedia(el);
+          stopSampling(el);
+          return;
+        } else {
+          console.warn("[pornblock] frame capture failed:", e?.message || e);
+          revealMedia(el);
+          // fall through: retry on a later tick
+        }
       }
     }
-    return;
   }
   el.dataset.nsfwSampleTimer = String(setInterval(() => {
     if (!el.isConnected) { stopSampling(el); return; } // removed from the page

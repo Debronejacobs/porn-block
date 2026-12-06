@@ -254,7 +254,7 @@ roots attaching after insertion (custom-element upgrade) are caught by a
 microtask+rAF re-probe (`checkShadowRoot()`). Cross-origin shadow roots
 (`.shadowRoot` is null) and iframes are out of scope.
 
-**Video:** `<video>` elements are discovered and sampled via canvas frame capture.
+**Video:** `<video>` elements are discovered via MutationObserver and `processRoot()` (which discovers videos in both the document and shadow roots), then sampled via canvas frame capture.
 Paused videos with loaded data (`readyState>=2`) are captured once (`nsfwPausedFrame`).
 
 **Canvas/WebGL:** `<canvas>` elements are discovered (`watchCanvas`, `startCanvasSampling`);

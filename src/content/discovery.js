@@ -145,7 +145,6 @@ function consider(img) {
     return;
   }
 
-
   // data: payloads beyond DATA_URL_MAX aren't worth classifying: leave the
   // image visible (no evidence, no meter) and mark it classified so repeated
   // trips don't spam retries.
@@ -221,6 +220,7 @@ function allRoots() {
 function processRoot(root) {
   root.querySelectorAll("img").forEach(routeImg);
   root.querySelectorAll("canvas").forEach(watchCanvas); // canvas-rendered media (charts, WebGL, photos)
+  root.querySelectorAll("video").forEach(watchMedia); // video discovery (document + shadow roots)
   for (const el of root.querySelectorAll("*")) {
     if (el.shadowRoot) attachShadowRoot(el.shadowRoot);
   }
