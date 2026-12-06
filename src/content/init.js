@@ -47,7 +47,7 @@ setInterval(() => {
   const before = mediaWatchers.size;
   sweep();
   if (mediaWatchers.size > before)
-    console.log("[pb-debug] periodic rescan caught new media, now tracking", mediaWatchers.size);
+    console.debug("[pornblock] rescan: new media now tracked", mediaWatchers.size);
 }, RESCAN_MS);
 
 console.log("[pornblock] content script loaded (pre-blur + darken-on-verdict)");

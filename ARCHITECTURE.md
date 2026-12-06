@@ -416,6 +416,7 @@ download with consent** is on the table to shrink the shipped package.
   after discovery are not re-classified.
 - WebGL blank-frame reads (without `preserveDrawingBuffer`).
 - DRM/EME is unreadable.
+- Cross-origin `<video>` with no classifiable poster: frames taint the capture canvas (SecurityError), so content cannot be classified — left visible; only its poster/thumbnail URL (offscreen fetch) can catch it.
 - iframes are out of scope.
 - Extensionless blob animated formats capture one frame.
 
