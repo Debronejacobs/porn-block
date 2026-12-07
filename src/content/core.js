@@ -44,6 +44,30 @@ chrome.storage.onChanged.addListener((ch, area) => {
   else rearmMedia();
 });
 
+// Content-side URL verdict cache: instant verdicts for repeated URLs
+// (avatars, emojis, CDN thumbnails) without IPC/fetch/model round-trips.
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24h
+const CACHE_MAX_SIZE = 5000;
+const urlCache = new Map(); // url -> { probs: number[], ts: number }
+
+function cacheUrlGet(url) {
+  const hit = urlCache.get(url);
+  if (!hit) return null;
+  if (Date.now() - hit.ts > CACHE_TTL_MS) {
+    urlCache.delete(url);
+    return null;
+  }
+  return hit.probs;
+}
+
+function cacheUrlSet(url, probs) {
+  // Evict oldest entries first (Map preserves insertion order)
+  while (urlCache.size >= CACHE_MAX_SIZE) {
+    urlCache.delete(urlCache.keys().next().value);
+  }
+  urlCache.set(url, { probs, ts: Date.now() });
+}
+
 let ctxDead = false;
 function contextValid() {
   if (ctxDead) return false;

@@ -136,6 +136,17 @@ function consider(img) {
   if (img.dataset.nsfwClassified === url) return;
   if (!isClassifiableUrl(url)) return;
 
+  // Content-side URL verdict cache: check before sending IPC
+  const cachedProbs = cacheUrlGet(url);
+  if (cachedProbs) {
+    const verdict = verdictFromProbs(cachedProbs);
+    console.log("[pornblock] [cache] " + (verdict || "SFW"), url);
+    if (verdict && enabled) occlude(img, verdict);
+    else img.classList.remove("nsfw-pending");
+    img.dataset.nsfwClassified = url;
+    return;
+  }
+
   // Broken/unloadable in the page itself — nothing to classify
   if (img.complete && img.naturalWidth === 0) {
     img.classList.remove("nsfw-pending");
@@ -201,6 +212,8 @@ function consider(img) {
           failedUrls.add(url);
           return;
         }
+        // Cache successful verdicts on the content side
+        cacheUrlSet(url, res.probs);
         const [nsfl, nsfw] = res.probs; // order: [NSFL, NSFW, SFW]
         const verdict = verdictFromProbs(res.probs);
         console.log(

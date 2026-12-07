@@ -9,7 +9,8 @@
     <meta http-equiv="Cross-Origin-Opener-Policy" content="same-origin">
     <meta http-equiv="Cross-Origin-Embedder-Policy" content="credentialless">
     <title>pornblock offscreen</title>
-    <script src="vendor/ort.min.js"></script>
+    <!-- ORT now loads inside each dedicated worker (cross-origin isolation
+         kept for SharedArrayBuffer safety). -->
   </head>
   <body>
     <script src="offscreen.js"></script>
