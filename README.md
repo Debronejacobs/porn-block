@@ -28,6 +28,7 @@ Then in Chrome: `chrome://extensions/` → Developer mode → Load unpacked → 
 - `alarms` — daily blocklist refresh
 - `declarativeNetRequest` — static + dynamic block rules
 - `host_permissions: <all_urls>` — classify images from any origin
+- Works in incognito/private windows (independent per-window sessions; blocklist applies in both modes)
 
 ## Project structure
 

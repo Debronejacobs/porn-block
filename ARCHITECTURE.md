@@ -393,7 +393,8 @@ download with consent** is on the table to shrink the shipped package.
 6. **Permissions:** `host_permissions: <all_urls>` triggers the "read and
    change all your data" warning; the local-only promise goes next to it in
    the store listing.
-7. **Licensing:** confirm license tags before shipping —
+Inference models and ONNX runtime load per incognito SW context (one 2-worker pool per context), using ~2× memory only while an incognito window is open.
+8. **Licensing:** confirm license tags before shipping —
    `image-safety-classifier-xs` (HF repo) and StevenBlack hosts (repo license); `Xenova/toxic-bert` conversion is dropped for v1, so its license check is no longer needed.
 
 ## 11. Product honesty

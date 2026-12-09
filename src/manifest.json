@@ -13,10 +13,11 @@
   "host_permissions": [
     "<all_urls>"
   ],
-  "background": { 
+  "background": {
     "service_worker": "background.js",
     "type": "module"
   },
+  "incognito": "split",
   "content_scripts": [{
     "matches": ["<all_urls>"],
     "js": ["content/core.js", "content/occlusion.js", "content/discovery.js", "content/sampler.js", "content/backgrounds.js", "content/init.js"],
