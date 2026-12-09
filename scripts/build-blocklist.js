@@ -123,7 +123,7 @@ async function main() {
     const rulesetPath = `rules/porn-${chunkIdx + 1}.json`;
     const rulesetFile = join(rulesDir, `porn-${chunkIdx + 1}.json`);
 
-    writeFileSync(rulesetFile, JSON.stringify(rules, null, 2));
+    writeFileSync(rulesetFile, JSON.stringify(rules)); // rulesets are minified for size
     rulesets.push({ id: rulesetId, enabled: true, path: rulesetPath });
     console.log(`  ruleset ${rulesetId}: ${rules.length} rules, ${chunks[chunkIdx].flat().length} domains`);
   }
@@ -139,10 +139,9 @@ async function main() {
     }],
     rulesets,
     syncRuleIdRange: [1_000_000, 1_000_000 + 24000 - 1],
-    baselineDomains: domains
   };
 
-  writeFileSync(join(rulesDir, "meta.json"), JSON.stringify(meta, null, 2));
+  writeFileSync(join(rulesDir, "meta.json"), JSON.stringify(meta)); // baseline removed from meta because blocklist-sync.js reconstructs it from the rulesets
   console.log(`\n[build-blocklist] Done. ${totalRules} rules in ${chunks.length} rulesets.`);
   console.log(`  Output: ${rulesDir}/porn-*.json + meta.json`);
 }
