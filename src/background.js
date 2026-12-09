@@ -70,9 +70,32 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   return true; // async response
 });
 
-chrome.runtime.onInstalled.addListener(async () => {
-  const { enabled } = await chrome.storage.local.get({ enabled: true });
-  await chrome.storage.local.set({ enabled });
+chrome.runtime.onInstalled.addListener(async (details) => {
+  try {
+    const { enabled } = await chrome.storage.local.get({ enabled: true });
+    await chrome.storage.local.set({ enabled });
+
+    if (details.reason !== "install") return;
+
+    const tabs = await chrome.tabs.query({});
+    let reloadedCount = 0;
+
+    for (let i = 0; i < tabs.length; i++) {
+      try {
+        await chrome.tabs.reload(tabs[i].id);
+        reloadedCount++;
+      } catch (e) {
+        // Silently continue on failure (e.g., chrome://, about:blank, chrome-extension://)
+      }
+      if (i < tabs.length - 1) {
+        await new Promise(r => setTimeout(r, 250));
+      }
+    }
+
+    console.log(`[pornblock] install: reloaded ${reloadedCount}/${tabs.length} open tabs`);
+  } catch (e) {
+    console.warn("[pornblock] install:", e?.message || e);
+  }
 });
 
 // Verify static rulesets loaded (architecture §Tier 0: verify per-chunk counts).
