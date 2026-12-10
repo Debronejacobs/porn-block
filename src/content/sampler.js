@@ -1,5 +1,5 @@
 // PornBlock content script — sampler. Loads 4th of 6. Depends on core.js, occlusion.js, discovery.js.
-// Provides: stopSampling, sampleEligible, startSampling, drawFrame, gifFrame, watchCanvas, startCanvasSampling,
+// Provides: stopSampling, sampleEligible, startSampling, drawFrame, watchCanvas, startCanvasSampling,
 // sendSample, pumpSamples, watchPoster, classifyPoster, watchMedia, watchBlobImg.
 // Fixed 3s cadence, at most 2 concurrent samples, most-visible first; unclassifiable ⇒ leave visible.
 // a video only blocks after 2-of-last-3 samples; degenerate frames are skipped.
@@ -78,65 +78,29 @@ function startSampling(el) {
     if (el.dataset.nsfwOccluded) { stopSampling(el); return; }
     if (!sampleEligible(el)) return; // unclassifiable / in flight — tick skipped
     if (el.tagName === "VIDEO" && (el.paused || el.readyState < 2)) return; // paused: tick skipped
-    const kind = el.tagName === "VIDEO" ? "video" : "gif";
-    const ts = kind === "gif"
-      ? GIF_TIMESTAMPS_MS[(Number(el.dataset.nsfwGifTick) || 0) % GIF_TIMESTAMPS_MS.length]
-      : Math.round(performance.now());
-    const finish = (dataUrl) => {
-      if (!dataUrl || !sampleEligible(el)) return;
+    try {
+      const dataUrl = drawFrame(el); // throws SecurityError on a cross-origin tainted canvas
+      if (!dataUrl || !sampleEligible(el)) return; // degenerate frame - skip this tick
       const reqId = "f" + ++reqCounter;
       el.dataset.nsfwSampleReq = reqId;
       sendSample({
         type: "CLASSIFY_FRAME",
         reqId,
         videoId: el.id || reqId,
-        kind,
+        kind: "video",
         dataUrl,
-        ts,
+        ts: Math.round(performance.now()),
       }, el, reqId, () => { delete el.dataset.nsfwSampleReq; });
-    };
-    if (kind === "video") {
-      try {
-        finish(drawFrame(el)); // throws SecurityError on a cross-origin tainted canvas
-      } catch (e) {
-        if (e instanceof DOMException && e.name === "SecurityError") {
-          el.dataset.nsfwUnclassifiable = "1"; // leave visible, never retry this source
-          console.debug("[pornblock] unclassifiable: cross-origin tainted <video>, leaving visible");
-          revealMedia(el);
-          stopSampling(el);
-        } else {
-          console.warn("[pornblock] frame capture failed:", e?.message || e);
-          revealMedia(el);
-        }
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "SecurityError") {
+        el.dataset.nsfwUnclassifiable = "1"; // leave visible, never retry this source
+        console.debug("[pornblock] unclassifiable: cross-origin tainted <video>, leaving visible");
+        revealMedia(el);
+        stopSampling(el);
+      } else {
+        console.warn("[pornblock] frame capture failed:", e?.message || e);
+        revealMedia(el);
       }
-    } else {
-      // Animated media: sample frames at t=0/1/3s via ImageDecoder; the pending
-      // blur keeps the element covered until a verdict lands.
-      gifFrame(el, ts).then(({ dataUrl, frames }) => {
-        finish(dataUrl);
-        if (frames === 1 && el.dataset.nsfwSampleTimer) {
-          // Static (single-frame webp/apng/gif): one sample is enough - stop
-          // re-sampling the same frame. The in-flight sample still resolves.
-          clearInterval(Number(el.dataset.nsfwSampleTimer));
-          delete el.dataset.nsfwSampleTimer;
-        }
-      }, (e) => {
-        if (e && e.pbFetchBlocked) {
-          // Cross-origin: the in-page fetch is origin-bound (CORS). Fall back to
-          // the offscreen URL path (host permissions, no CORS), which decodes +
-          // classifies frame 1. consider() owns the verdict + the pending class.
-          stopSampling(el);
-          consider(el);
-        } else {
-          // Tainted canvas (SecurityError) or undecodable source:
-          // unclassifiable => leave visible (reveal), stop.
-          el.dataset.nsfwUnclassifiable = "1";
-          console.debug("[pornblock] unclassifiable media, leaving visible:", e?.message || e);
-          revealMedia(el);
-          stopSampling(el);
-        }
-      });
-      el.dataset.nsfwGifTick = String((Number(el.dataset.nsfwGifTick) || 0) + 1);
     }
   }, FRAME_CADENCE_MS));
 }
@@ -179,41 +143,6 @@ function drawFrame(video) {
   ctx.drawImage(video, 0, 0, c.width, c.height);
   if (isDegenerateFrame(ctx)) return null; // blank / buffering / fade — skip
   return c.toDataURL("image/jpeg", 0.8); // throws SecurityError on a tainted canvas
-}
-
-async function gifFrame(img, tMs) {
-  const url = img.currentSrc || img.src;
-  if (!url || url.startsWith("data:")) throw new Error("no media source to decode");
-  let buf;
-  try {
-    buf = await (await fetch(url)).arrayBuffer();
-  } catch (e) {
-    // CORS / network: an in-page fetch is origin-bound. The <img> itself still
-    // loads cross-origin, so this is a sampler limit, not a bad source - tag it
-    // so the caller falls back to the offscreen URL path.
-    const err = new Error("media fetch blocked (CORS/network): " + (e?.message || e));
-    err.pbFetchBlocked = true;
-    throw err;
-  }
-  const decoder = new ImageDecoder({ data: buf });
-  try {
-    const track = decoder.tracks()[0];
-    if (!track || !track.canDecodeFrame(0)) throw new Error("undecodable media source");
-    const frames = track.length;
-    let d = null;
-    for (let i = 0; i < frames; i++) {
-      d = await track.decode(i);
-      if (d.timestamp >= tMs) break;
-    }
-    if (!d) d = await track.decode(0);
-    const c = document.createElement("canvas");
-    c.width = d.image.width;
-    c.height = d.image.height;
-    c.getContext("2d").drawImage(d.image, 0, 0);
-    return { dataUrl: c.toDataURL("image/jpeg", 0.8), frames };
-  } finally {
-    decoder.close();
-  }
 }
 
 // ---- Canvas sampling -----------------------------------------------------
@@ -308,7 +237,7 @@ function sendSample(msg, el, reqId, onDone) {
                 if (mediaConfirmed(el, true)) { blockMedia(el, verdict); stopSampling(el); }
                 // not confirmed yet: keep sampling — the 3s tick confirms or dilutes
               } else if (enabled) {
-                occlude(el, verdict); stopSampling(el); // img/gif/canvas: single sample
+                occlude(el, verdict); stopSampling(el); // canvas: single sample
               } else {
                 stopSampling(el); // extension disabled: stop re-classifying
               }
@@ -425,19 +354,15 @@ function classifyPoster(video, url) {
   }
 }
 
+// watchMedia now only handles <video> elements. Animated <img> detection
+// and multi-frame sampling has moved to the offscreen document (offscreen.js),
+// which performs magic-byte detection on the fetched bytes and classifies
+// up to 3 frames (t=0/1/3s) for animated formats before returning a verdict.
+// <video> elements are sampled in-page via canvas capture (drawFrame).
 function watchMedia(el) {
   if (el.dataset.nsfwWatchMedia) return;
   el.dataset.nsfwWatchMedia = "1";
   mediaWatchers.add(el);
-  if (el.tagName === "IMG") {
-    // Animated media (gif/webp/apng) - everything else goes through the URL path.
-    const url = el.currentSrc || el.src;
-    if (!url || url.startsWith("data:") || !ANIMATED_RE.test(url)) {
-      mediaWatchers.delete(el);
-      return;
-    }
-    el.classList.add("nsfw-pending"); // blur while undetermined, like images
-  }
   el.addEventListener("play", () => startSampling(el));
   el.addEventListener("pause", () => stopSampling(el));
   el.addEventListener("ended", () => stopSampling(el));

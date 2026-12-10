@@ -27,10 +27,10 @@
 ## Phase 3 — Options page (the real UI)
 - [ ] `options.html/js` + `chrome.runtime.onInstalled` deep-link; replace/extend popup's role
 - [ ] Sections: Status (model version, blocklist last-sync + count + Sync now) · Activity (14-day chart + top domains) · Tuning · Allowlist · Privacy card
-- [ ] Tuning: presets Strict / Balanced / Lenient mapped to NSFW/NSFL thresholds (strict = default) + advanced sliders with plain-language hints
 - [ ] Allowlist: domains/URLs; verdict cache consults it so re-blocks are instant; one-tap "Report false positive" entry point
 - [ ] Incognito policy: "Also block in private windows" toggle (default on)
 - [ ] Privacy card: static — "Everything runs on-device. No data leaves this machine."
+- [ ] Tuning: presets Strict / Balanced / Lenient mapped to NSFW/NSFL thresholds (strict = default) + advanced sliders with plain-language hints
 
 ## Phase 4 — Block page v2 (message + loop)
 - [ ] "Message to yourself" field (options) rendered on every block — element overlays and full block page

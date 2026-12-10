@@ -1,6 +1,6 @@
 // PornBlock content script — discovery. Loads 3rd of 6. Depends on core.js, occlusion.js.
 // Provides: watch, armSrcObserver, handleImg, onLoaded, consider, allRoots, processRoot, attachShadowRoot, checkShadowRoot, routeImg, sweep.
-// Routes <img> to URL-path or frame-sampler; <video>/<canvas> to sampler; CSS backgrounds to backgrounds module.
+// Routes <img> to URL-path; <video>/<canvas> to sampler; blob: images to blob capture; CSS backgrounds to backgrounds module.
 const pendingTimeouts = new Map(); // img element -> timeout id (10s unblur for below-viewport images)
 
 function watch(img) {
@@ -293,6 +293,9 @@ function checkShadowRoot(el) {
   requestAnimationFrame(probe);
 }
 
+// Route <img> elements: blob: URLs go to in-page capture; everything else
+// goes to the offscreen URL classification path (handles animated detection
+// and multi-frame sampling in the offscreen document).
 function routeImg(img) {
   const url = img.currentSrc || img.src;
   // In-page generated (canvas.toBlob / ImageBitmap / MediaRecorder). The
@@ -302,12 +305,9 @@ function routeImg(img) {
     watchBlobImg(img);
     return;
   }
-  // Animated media (GIF / WebP / APNG) is sampled frame-by-frame by the media
-  // sampler; static images keep the existing URL-classification path.
-  // Extensionless / content-type-only animated GIFs can't be detected from the
-  // URL - they fall through to the static path and classify frame 1 (best effort).
-  if (url && !url.startsWith("data:") && ANIMATED_RE.test(url)) watchMedia(img);
-  else watch(img);
+  // All other images (http/https/data:) go to the offscreen URL path, which
+  // performs magic-byte detection and multi-frame sampling for animated media.
+  watch(img);
 }
 
 function sweep() {

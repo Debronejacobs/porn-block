@@ -32,7 +32,6 @@ function verdictFromProbs(probs) {
 
 const PROXIMITY = 400; // px beyond viewport where we start classifying
 
-const ANIMATED_RE = /\.(gif|webp|apng)($|[?#])/i; // animated formats -> frame sampler
 const DATA_URL_MAX = 4_000_000; // chars — beyond this the embedded payload is not worth classifying
 
 // Always on by product design — no off switch exists. See design.md / TODO.md.
@@ -100,7 +99,6 @@ function declaredSize(img) {
 const observedRoots = new Set();
 
 const FRAME_CADENCE_MS = 3000; // fixed 3s sampling cadence
-const GIF_TIMESTAMPS_MS = [0, 1000, 3000]; // GIF frames sampled at t=0/1/3s
 const MAX_ACTIVE_SAMPLES = 2; // at most 2 videos sampled concurrently
 
 const mediaWatchers = new Set(); // elements with a live (or stoppable) sampler

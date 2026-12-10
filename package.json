@@ -7,6 +7,7 @@
     "build": "bun run build.js"
   },
   "dependencies": {
+    "file-type": "^22.3.0",
     "woff2-encoder": "^2.0.0"
   }
 }
