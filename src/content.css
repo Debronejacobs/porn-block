@@ -1,7 +1,10 @@
-/* Applied the moment an <img> enters the DOM — blurs pixels while the image
-   is pending analysis. SFW verdicts reveal the image normally; NSFW/NSFL
-   verdicts are fully darkened by the content script (occlude()). */
-.nsfw-pending {
-  filter: blur(28px) !important;
+/* Media is classified and either blocked (darkened) or left visible.
+   SFW/unclassifiable verdicts leave media visible immediately. */
+.nsfw-occluder {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  pointer-events: none;
+  z-index: 9999;
 }
 

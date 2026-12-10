@@ -62,12 +62,10 @@ function startSampling(el) {
         if (e instanceof DOMException && e.name === "SecurityError") {
           el.dataset.nsfwUnclassifiable = "1"; // cross-origin tainted
           console.debug("[pornblock] unclassifiable: cross-origin tainted <video>, leaving visible");
-          revealMedia(el);
           stopSampling(el);
           return;
         } else {
           console.warn("[pornblock] frame capture failed:", e?.message || e);
-          revealMedia(el);
           // fall through: retry on a later tick
         }
       }
@@ -95,11 +93,9 @@ function startSampling(el) {
       if (e instanceof DOMException && e.name === "SecurityError") {
         el.dataset.nsfwUnclassifiable = "1"; // leave visible, never retry this source
         console.debug("[pornblock] unclassifiable: cross-origin tainted <video>, leaving visible");
-        revealMedia(el);
         stopSampling(el);
       } else {
         console.warn("[pornblock] frame capture failed:", e?.message || e);
-        revealMedia(el);
       }
     }
   }, FRAME_CADENCE_MS));
@@ -184,7 +180,6 @@ function startCanvasSampling(el) {
       if (e instanceof DOMException && e.name === "SecurityError") {
         el.dataset.nsfwUnclassifiable = "1"; // leave visible, never retry
         console.debug("[pornblock] unclassifiable: tainted <canvas>, leaving visible");
-        revealMedia(el);
         stopSampling(el);
       } else {
         console.warn("[pornblock] canvas capture failed:", e?.message || e);
@@ -243,17 +238,15 @@ function sendSample(msg, el, reqId, onDone) {
               }
             } else {
               if (el.tagName === "VIDEO") mediaConfirmed(el, false); // dilute the window
-              el.classList.remove("nsfw-pending"); // SFW — stay visible, keep sampling
+              // SFW — media stays visible, keep sampling
             }
           } else if (res?.unclassifiable) {
             // Undecodable on the offscreen side: leave visible, never retry.
             el.dataset.nsfwUnclassifiable = "1";
-            revealMedia(el);
             console.debug("[pornblock] unclassifiable frame, leaving visible");
             stopSampling(el);
           } else {
             console.warn("[pornblock] frame classify failed:", res?.error || "no response");
-            revealMedia(el); // no evidence, no meter - keep the element visible
             // transient failure — keep the element tracked; the 3s interval retries
           }
           job.complete();
@@ -262,7 +255,6 @@ function sendSample(msg, el, reqId, onDone) {
             contextValid();
           } else {
             console.warn("[pornblock] frame classify failed:", e?.message || e);
-            revealMedia(el); // no verdict - don't leave it blurred
             // transient failure — keep the element tracked; the 3s interval retries
           }
           job.complete();
@@ -324,7 +316,6 @@ function watchPoster(video) {
 // on a NSFW/NSFL verdict.
 function classifyPoster(video, url) {
   if (video.dataset.nsfwPosterReq) return;
-  video.classList.add("nsfw-pending"); // fail-closed: blur until verdict
   const reqId = "p" + ++reqCounter;
   video.dataset.nsfwPosterReq = reqId;
   try {
@@ -334,23 +325,20 @@ function classifyPoster(video, url) {
         if (!res || !res.ok) {
           if (res?.unclassifiable)
             console.debug("[pornblock] poster unclassifiable, leaving visible:", url);
-          revealMedia(video);
           return;
         }
         const verdict = verdictFromProbs(res.probs);
         console.log("[pornblock]", verdict || "SFW", res.ms + "ms", "poster", url);
         if (verdict && enabled) blockMedia(video, verdict);
-        else revealMedia(video); // SFW poster — reveal
+        // SFW poster — video stays visible
       })
       .catch((e) => {
         console.warn("[pornblock] poster classify failed:", e?.message || e);
         delete video.dataset.nsfwPosterReq;
-        revealMedia(video);
       });
   } catch (e) {
     contextValid();
     delete video.dataset.nsfwPosterReq;
-    revealMedia(video);
   }
 }
 
@@ -402,14 +390,12 @@ async function watchBlobImg(img) {
   if (img.dataset.nsfwBlobWatch) return;
   img.dataset.nsfwBlobWatch = "1";
   mediaWatchers.add(img);
-  img.classList.add("nsfw-pending"); // fail-closed until the verdict lands
 
   let w = img.naturalWidth, h = img.naturalHeight;
   try { await img.decode?.(); } catch {}
   w = img.naturalWidth; h = img.naturalHeight;
   // Undecodable or decorative-size: nothing to classify - leave visible.
   if (Math.max(w, h) < MIN_W) {
-    revealMedia(img);
     mediaWatchers.delete(img);
     return;
   }
@@ -433,7 +419,6 @@ async function watchBlobImg(img) {
     // Either way: unclassifiable, leave visible. Never block on it and never
     // reject - watchBlobImg runs fire-and-forget from routeImg.
     img.dataset.nsfwUnclassifiable = "1";
-    revealMedia(img); // never block on a capture error - leave it visible
     if (e instanceof DOMException && e.name === "SecurityError") {
       console.debug("[pornblock] unclassifiable blob image (tainted), leaving visible:", img.currentSrc || img.src);
     } else {
@@ -456,6 +441,5 @@ async function watchBlobImg(img) {
     dataUrl,
   }, img, reqId, () => { delete img.dataset.nsfwSampleReq; });
   // Verdict handling lives in sendSample(): verdict -> occlude(img, verdict)
-  // (IMG branch), SFW -> pending removed, unclassifiable/failed ->
-  // revealMedia + stopSampling.
+  // (IMG branch), SFW -> visible, unclassifiable/failed -> stopSampling.
 }

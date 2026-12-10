@@ -50,4 +50,4 @@ setInterval(() => {
     console.debug("[pornblock] rescan: new media now tracked", mediaWatchers.size);
 }, RESCAN_MS);
 
-console.log("[pornblock] content script loaded (pre-blur + darken-on-verdict)");
+console.log("[pornblock] content script loaded (darken-on-verdict)");

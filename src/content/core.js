@@ -4,7 +4,6 @@
 
 const MIN_W = 100;
 const MIN_H = 100;
-const PREBLUR_MIN = 100;
 const NSFW_THRESHOLD = 0.55; // user-tuned 2026-12: 0.55 (raised from 0.48 to cut false blocks on SFW media); balance misses vs false blocks
 const NSFL_THRESHOLD = 0.55; // user-tuned 2026-12: 0.55
 // Video persistence + degenerate-frame gate (logic in sampler.js):

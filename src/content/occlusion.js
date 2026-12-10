@@ -1,6 +1,7 @@
 // PornBlock content script — occlusion. Loads 2nd of 6. Depends on core.js.
-// Provides: attachIndicator, revealMedia, occlude, blockMedia, neutralizeMedia, restoreMedia, revealAll, rearmMedia.
-// All terminal non-occluding paths call revealMedia(); revealAll() releases all occlusions on disable.
+// Provides: attachIndicator, occlude, blockMedia, neutralizeMedia, restoreMedia, revealAll, rearmMedia.
+// All terminal non-occluding paths (unclassifiable, SFW, fetch/decode failure) leave media visible.
+// revealAll() releases all occlusions on disable.
 
 // Opaque black overlay (defense in depth over the filtered media itself) with
 // a hover label so the block is discoverable without leaking content.
@@ -40,17 +41,11 @@ function attachIndicator(el, verdict) {
   el.parentNode.insertBefore(indicator, el.nextSibling);
 }
 
-// "Unclassifiable => leave visible": release the fail-closed blur. Every terminal
-// path that does NOT occlude (unclassifiable, SFW, fetch/decode failure) must call
-// this - otherwise a blurred element is left permanently covered.
-function revealMedia(el) { el.classList.remove("nsfw-pending"); }
-
 // Darken-only block for <img> (static images + GIFs): solid black, no
 // pixels, no silhouette, layout-preserving.
 function occlude(el, verdict) {
   if (el.dataset.nsfwOccluded) return;
   el.dataset.nsfwOccluded = verdict;
-  el.classList.remove("nsfw-pending");
   el.style.filter = "brightness(0)";
   el.style.transition = "filter 0.2s ease";
   el.style.pointerEvents = "none"; // prevent interaction
@@ -63,7 +58,6 @@ function occlude(el, verdict) {
 function blockMedia(el, verdict) {
   if (el.dataset.nsfwOccluded) return;
   el.dataset.nsfwOccluded = verdict;
-  el.classList.remove("nsfw-pending");
 
   el.dataset.nsfwBlockSrc = el.getAttribute("src") || "";
   el.dataset.nsfwBlockPoster = el.getAttribute("poster") || "";
@@ -153,7 +147,6 @@ function restoreMedia(el) {
 
 function revealAll() {
   for (const r of allRoots()) {
-    r.querySelectorAll(".nsfw-pending").forEach((i) => i.classList.remove("nsfw-pending"));
     r.querySelectorAll("[data-nsfw-occluded]").forEach((i) => {
       i.style.filter = "";
       i.style.pointerEvents = "";

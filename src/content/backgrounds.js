@@ -1,19 +1,19 @@
 // PornBlock content script — backgrounds. Loads 5th of 6. Depends on core.js, occlusion.js, discovery.js.
 // Provides: BG_SELECTOR, BG_MAX_LAYERS, BG_DATA_MAX_BYTES, extractBgUrls, watchBgEl, bgSettle, bgClassify, bgCaptureBlob, watchBackground.
-// CSS background-image discovery on a bounded tag list; first ≤3 url layers classified; fail-closed blur until settled.
+// CSS background-image discovery on a bounded tag list; first ≤3 url layers classified; media is visible until blocked.
 
 // ---- CSS background-image discovery + classification ------------------
 // Elements whose CSS background-image carries a URL are never found by the
 // <img>/<video> scans, but modern sites put hero images and thumbnails on
-// plain divs/sections. Same verdict rule, same fail-closed blur: a verdict
-// on ANY layer occludes the element. Out of scope by design: style/class
-// toggles that switch a background AFTER discovery, and iframes.
+// plain divs/sections. Same verdict rule: a verdict on ANY layer occludes
+// the element. Out of scope by design: style/class toggles that switch a
+// background AFTER discovery, and iframes.
 const BG_SELECTOR = "div,section,article,main,aside,header,footer,figure,nav,li,a";
 const BG_MAX_LAYERS = 3; // cap: most real backgrounds are 1 layer (url + gradient); classify the first 3 url layers only
 const BG_DATA_MAX_BYTES = 4_000_000; // data: layers above this are skipped: MBs of embedded payload are decorative noise, not a classify target
 
 // Extract the classifiable url() layers from a computed backgroundImage:
-// strip surrounding quotes, keep http:/https:/data:/blob: only (about:/
+// strip surrounding quotes, keep http:/https:/data:/blob: only (about:
 // file:/relative can't be fetched offscreen), drop >4MB data: payloads,
 // cap at BG_MAX_LAYERS.
 function extractBgUrls(bg) {
@@ -38,7 +38,7 @@ function watchBgEl(el) {
   if (rect.width < MIN_W && rect.height < MIN_H) return; // tiny decorative background (a banner may be wide AND short — gate on both)
   const urls = extractBgUrls(bg);
   if (urls.length === 0) {
-    el.dataset.nsfwBgWatch = "1"; // guard: the background carries nothing classifiable — no blur, no re-scan
+    el.dataset.nsfwBgWatch = "1"; // guard: the background carries nothing classifiable — no block, no re-scan
     return;
   }
   el.dataset.nsfwBgWatch = "1"; // guard: a re-sweep must not re-discover this background
@@ -152,13 +152,12 @@ function bgCaptureBlob(url) {
   });
 }
 
-// Fail-closed: blur the element until every URL layer has settled. Any
-// NSFW/NSFL verdict occludes it; SFW / unclassifiable layers just count;
-// when the last settles unblocked -> revealMedia() leaves it visible. The
-// `enabled` guard mirrors sendSample(): a late verdict after revealAll()
+// Media renders visible immediately; any NSFW/NSFL verdict occludes it.
+// SFW / unclassifiable layers just count; when the last settles unblocked
+// the element remains visible (occlude() darkens it, no pre-blur).
+// The `enabled` guard mirrors sendSample(): a late verdict after revealAll()
 // (extension disabled) must not re-occlude restored elements.
 function watchBackground(el, urls) {
-  el.classList.add("nsfw-pending");
   let open = urls.length, blocked = false;
   for (const url of urls) bgSettle(url).then((verdict) => {
     if (verdict && !blocked && enabled) {
@@ -166,6 +165,8 @@ function watchBackground(el, urls) {
       occlude(el, verdict);
       addVerdict(url);
     }
-    if (--open === 0 && !blocked) revealMedia(el);
+    if (--open === 0 && !blocked) {
+      // SFW/unclassifiable: element stays visible
+    }
   });
 }
