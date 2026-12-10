@@ -18,6 +18,11 @@ const PRIORITY = 2; // must exceed static block rules (priority 1)
 // Fetch every enabled static ruleset, pair a main_frame redirect rule next
 // to each block rule, and apply them as dynamic rules in one atomic call.
 export async function setupDnrRedirect() {
+  // Early return if getStaticRules API is not available (MV3 limitation)
+  if (typeof chrome.declarativeNetRequest.getStaticRules !== "function") {
+    console.log("[dnr-redirect] getStaticRules unavailable; static baseline already has paired redirects");
+    return;
+  }
   const enabledSets = await chrome.declarativeNetRequest.getEnabledRulesets?.() ?? [];
   if (enabledSets.length === 0) {
     console.warn("[dnr-redirect] no enabled rulesets; skipping redirect setup");

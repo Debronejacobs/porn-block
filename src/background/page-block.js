@@ -173,6 +173,15 @@ export async function initPageBlockRules() {
         });
       }
     }
+    // Compute required counter: ID_BASE + all stored URLs, or current counter if higher
+    const requiredCounter = ID_BASE + stored.length;
+    if (nextRuleId < requiredCounter) {
+      nextRuleId = requiredCounter;
+    }
+
+    // Persist the counter so recordPageBlock never reuses restored IDs
+    await chrome.storage.local.set({ ruleCounter: nextRuleId });
+
 
     if (rulesToAdd.length > 0) {
       await chrome.declarativeNetRequest.updateDynamicRules({
