@@ -31,12 +31,11 @@ function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-// Canonical URL -> regex for DNR
-// For "https://x.com/TwerkAnddSexx" -> /^https?://x\.com/TwerkAnddSexx/
-// This matches the exact path and any deeper paths (like /TwerkAnddSexx/sub)
+// Exact URL -> regex for DNR (anchored: ^...$)
+// For "https://x.com/TwerkAnddSexx" -> /^https:\/\/x\.com\/TwerkAnddSexx$/
 function urlToRegex(canonicalUrl) {
   const escaped = escapeRegex(canonicalUrl);
-  return "^" + escaped;
+  return "^" + escaped + "$";
 }
 
 // Check if we already have this URL blocked
@@ -47,25 +46,16 @@ async function isAlreadyBlocked(url) {
 }
 
 /**
- * Check if a canonical URL is in the page blocklist.
- * Matching semantics: exact match OR starts with stored + "/" (for deeper paths).
- * A stored "/TwerkAnddSexx" does NOT match "/TwerkAnddSexx2" (no trailing slash in stored).
+ * Check if an exact URL is in the page blocklist.
+ * Matching semantics: exact match only (no prefix/deep-path matching).
  */
-export async function isPageBlocked(canonical) {
-  if (!canonical) return false;
+export async function isPageBlocked(exactUrl) {
+  if (!exactUrl) return false;
   const result = await chrome.storage.local.get({ [STORED_URLS_KEY]: [] });
   const stored = result[STORED_URLS_KEY];
   if (!stored || stored.length === 0) return false;
 
-  for (const blocked of stored) {
-    // Exact match
-    if (blocked === canonical) return true;
-    // Deeper path: /blocked/path matches /blocked/path/subpath
-    // Store normalized: ensure we compare with trailing slash for subpath matching
-    const prefix = blocked.endsWith("/") ? blocked : blocked + "/";
-    if (canonical.startsWith(prefix)) return true;
-  }
-  return false;
+  return stored.includes(exactUrl);
 }
 
 

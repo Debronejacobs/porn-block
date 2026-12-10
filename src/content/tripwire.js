@@ -1,7 +1,7 @@
 // tripwire.js — page-level NSFW counter. Loads after occlusion.js.
 // Tracks distinct media URLs that produced NSFW/NSFL verdicts on this page.
 // At 5, triggers the page block and registers a DNR redirect rule.
-// Provides: addVerdict, getCanonicalUrl
+// Provides: addVerdict, getExactUrl
 
 const TRIGGER_COUNT = 5;
 
@@ -11,18 +11,13 @@ const pageVerdicts = new Set();
 // Flag to ensure we only trip once per page load
 let hasTripped = false;
 
-// Get the canonical URL (origin + pathname, no query/hash)
-function getCanonicalUrl() {
-  try {
-    const url = new URL(location.href);
-    return url.origin + url.pathname;
-  } catch {
-    return null;
-  }
+// Get the exact URL (full href with query/hash)
+function getExactUrl() {
+  return location.href;
 }
 
-// Current canonical URL (tracked for SPA navigation)
-let currentCanonical = getCanonicalUrl();
+// Current exact URL (tracked for SPA navigation)
+let currentUrl = getExactUrl();
 
 // Notify background about URL change for SPA navigation blocking
 function notifyUrlChange(canonical) {
@@ -38,16 +33,16 @@ function notifyUrlChange(canonical) {
 function resetForNewPage() {
   pageVerdicts.clear();
   hasTripped = false;
-  currentCanonical = getCanonicalUrl();
-  if (currentCanonical) {
-    notifyUrlChange(currentCanonical);
+  currentUrl = getExactUrl();
+  if (currentUrl) {
+    notifyUrlChange(currentUrl);
   }
 }
 
-// Handle URL change - idempotent: early return if canonical unchanged
+// Handle URL change - idempotent: early return if exact URL unchanged
 function onUrlChange() {
-  const newCanonical = getCanonicalUrl();
-  if (newCanonical && newCanonical !== currentCanonical) {
+  const newUrl = getExactUrl();
+  if (newUrl && newUrl !== currentUrl) {
     resetForNewPage();
   }
 }
@@ -80,13 +75,13 @@ setInterval(() => {
 }, 500);
 
 // Notify background on init (covers: page loaded before rule existed / rule added while tab open)
-notifyUrlChange(currentCanonical);
+notifyUrlChange(currentUrl);
 
 // Register a verdict URL. Returns true if tripwire should fire (5th distinct URL)
 function addVerdict(mediaUrl) {
-  // Lazy guard: reset if canonical changed since last check
-  const canonical = getCanonicalUrl();
-  if (canonical !== currentCanonical) {
+  // Lazy guard: reset if exact URL changed since last check
+  const newUrl = getExactUrl();
+  if (newUrl !== currentUrl) {
     onUrlChange();
   }
 
@@ -97,9 +92,9 @@ function addVerdict(mediaUrl) {
 
   if (pageVerdicts.size >= TRIGGER_COUNT) {
     hasTripped = true;
-    const canonicalUrl = getCanonicalUrl();
-    if (canonicalUrl) {
-      triggerPageBlock(canonicalUrl, pageVerdicts.size);
+    const exactUrl = getExactUrl();
+    if (exactUrl) {
+      triggerPageBlock(exactUrl, pageVerdicts.size);
     }
     return true;
   }
