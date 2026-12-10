@@ -234,7 +234,7 @@ function sendSample(msg, el, reqId, onDone) {
               if (enabled && el.tagName === "VIDEO") {
                 // Persistence: one spiked / degenerate frame must not stop a playing
                 // video. Require PERSIST_REQUIRED of the last PERSIST_WINDOW samples.
-                if (mediaConfirmed(el, true)) { blockMedia(el, verdict); stopSampling(el); }
+                if (mediaConfirmed(el, true)) { blockMedia(el, verdict); addVerdict(el.currentSrc || el.src); stopSampling(el); }
                 // not confirmed yet: keep sampling — the 3s tick confirms or dilutes
               } else if (enabled) {
                 occlude(el, verdict); stopSampling(el); // canvas: single sample

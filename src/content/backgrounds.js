@@ -164,6 +164,7 @@ function watchBackground(el, urls) {
     if (verdict && !blocked && enabled) {
       blocked = true;
       occlude(el, verdict);
+      addVerdict(url);
     }
     if (--open === 0 && !blocked) revealMedia(el);
   });

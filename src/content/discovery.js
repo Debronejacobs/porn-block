@@ -143,6 +143,7 @@ function consider(img) {
     console.log("[pornblock] [cache] " + (verdict || "SFW"), url);
     if (verdict && enabled) {
       occlude(img, verdict);
+      addVerdict(url); // Tripwire: register NSFW verdict for page-level detection
       try {
         const host = new URL(url).hostname;
         chrome.runtime.sendMessage({ type: "STATS_BLOCK", domain: host });
@@ -231,6 +232,7 @@ function consider(img) {
         );
         if (verdict && enabled) {
           occlude(img, verdict);
+          addVerdict(url); // Tripwire: register NSFW verdict for page-level detection
           try {
             const host = new URL(url).hostname;
             chrome.runtime.sendMessage({ type: "STATS_BLOCK", domain: host });

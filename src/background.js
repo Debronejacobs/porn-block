@@ -4,6 +4,7 @@
 import { registerAlarms } from "./background/alarms.js";
 import { initStats, recordBlock, getStats, getTodayCount } from "./background/stats.js";
 import { setupDnrRedirect } from "./background/dnr-redirect.js";
+import { recordPageBlock, initPageBlockRules, isPageBlocked } from "./background/page-block.js";
 
 // Register alarms at the top level of the service worker
 registerAlarms().catch((e) => console.warn("[pornblock] alarm registration failed:", e?.message || e));
@@ -11,9 +12,11 @@ registerAlarms().catch((e) => console.warn("[pornblock] alarm registration faile
 // Register DNR redirect handler so main_frame blocks navigate to blocked.html
 setupDnrRedirect().catch((e) => console.warn("[pornblock] DNR redirect setup failed:", e?.message || e));
 
+// Initialize page block rules from previous sessions
+initPageBlockRules().catch((e) => console.warn("[pornblock] page-block init failed:", e?.message || e));
+
 // Initialize stats database
 initStats().catch(() => {});
-
 
 // Badge: cobalt background, text = today's block count (empty at 0).
 (async () => {
@@ -25,9 +28,6 @@ initStats().catch(() => {});
     console.warn("[pornblock] badge init failed:", e?.message || e);
   }
 })();
-
-
-
 
 let creating; // in-flight createDocument promise
 
@@ -70,7 +70,7 @@ async function bumpStats(ms) {
 
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (msg?.target === "offscreen") return;
-  if (msg?.type !== "CLASSIFY_URL" && msg?.type !== "CLASSIFY_FRAME" && msg?.type !== "STATS_BLOCK" && msg?.type !== "GET_STATS") return;
+  if (msg?.type !== "CLASSIFY_URL" && msg?.type !== "CLASSIFY_FRAME" && msg?.type !== "STATS_BLOCK" && msg?.type !== "PAGE_BLOCK" && msg?.type !== "PAGE_URL_CHANGED" && msg?.type !== "GET_STATS") return;
 
   (async () => {
     try {
@@ -88,6 +88,27 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
         const todayCount = await getTodayCount();
         chrome.action.setBadgeText({ text: todayCount > 0 ? String(todayCount) : "" }).catch(() => {});
         respond({ ok: true });
+        return;
+      }
+      if (msg?.type === "PAGE_BLOCK") {
+        await recordPageBlock(msg.url, msg.count);
+        if (sender.tab?.id) {
+          chrome.tabs.update(sender.tab.id, { url: chrome.runtime.getURL("blocked.html") }).catch(() => {});
+        }
+        const todayCount = await getTodayCount();
+        chrome.action.setBadgeText({ text: todayCount > 0 ? String(todayCount) : "" }).catch(() => {});
+        respond({ ok: true });
+        return;
+      }
+      if (msg?.type === "PAGE_URL_CHANGED") {
+        // Check if the URL is in the page blocklist (from tripwire or previous sessions)
+        if (msg?.url && await isPageBlocked(msg.url)) {
+          if (sender.tab?.id) {
+            chrome.tabs.update(sender.tab.id, { url: chrome.runtime.getURL("blocked.html") }).catch(() => {});
+          }
+          console.log("[background] SPA navigation to blocked page:", msg.url);
+        }
+        respond({ ok: true, blocked: msg?.url ? await isPageBlocked(msg.url) : false });
         return;
       }
       await ensureOffscreen();

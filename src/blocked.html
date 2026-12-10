@@ -3,146 +3,218 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>PornBlock — Calm</title>
+  <title>Blocked — PornBlock</title>
   <link rel="stylesheet" href="theme.css">
   <style>
-    /* Block page — the most-visited surface. Treat like a book cover. */
+    /* Local tokens: use theme.css values when present, fall back when not. */
+    :root {
+      --c-bg:        var(--surface, #fbfaf8);
+      --c-bg-subtle: var(--surface-subtle, #f3f1ed);
+      --c-border:    var(--border, #e4e0d9);
+      --c-ink:       var(--ink, #1b1a18);
+      --c-ink-2:     var(--ink-secondary, #55524c);
+      --c-ink-3:     var(--ink-muted, #8a867e);
+      --c-accent:    var(--cobalt, #2f4bd8);
+      --c-accent-d:  var(--cobalt-deep, #2339ad);
+      --c-block:     var(--verdict-block, #d6453d);
+      --f-serif: var(--font-serif, "Playfair Display", Georgia, serif);
+      --f-sans:  var(--font-sans, Inter, system-ui, -apple-system, "Segoe UI", sans-serif);
+      --f-mono:  var(--font-mono, "JetBrains Mono", ui-monospace, Menlo, monospace);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body { height: 100%; margin: 0; }
+
     body {
       min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 2rem;
-      background: var(--surface);
+      display: grid;
+      place-items: center;
+      padding: 2rem 1.25rem;
+      background:
+        radial-gradient(60rem 40rem at 50% 38%, color-mix(in srgb, var(--c-accent) 6%, transparent), transparent 70%),
+        var(--c-bg);
+      color: var(--c-ink);
+      font-family: var(--f-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+    .background-image {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      object-fit: cover;
+      object-position: center;
+      z-index: -1;
+      opacity: 0.25;
+      pointer-events: none;
+      user-select: none;
     }
 
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-card);
-      padding: 3rem 2.5rem;
-      max-width: 420px;
+    main {
       width: 100%;
-      text-align: center;
+      max-width: 30rem;
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 1.5rem;
+      text-align: center;
     }
 
-    /* Mascot — small, non-dominant, quiet presence */
     .mascot {
+      display: block;
       width: 96px;
       height: auto;
-      opacity: 0.9;
+      margin-bottom: 2rem;
     }
 
-    /* Verdict chip — the ONLY red on the page */
+    /* The only red on the page. */
     .chip {
-      display: inline-block;
-      font-family: var(--font-mono);
-      font-size: 0.75rem;
-      font-weight: 500;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      padding: 0.35rem 0.75rem;
-      border-radius: 999px;
-      background: rgba(214, 69, 61, 0.08);
-      color: var(--verdict-block);
-      border: 1px solid rgba(214, 69, 61, 0.15);
-    }
-
-    /* Headline — Playfair, calm, editorial */
-    h1 {
-      font-family: var(--font-serif);
-      font-size: 2.25rem;
-      font-weight: 600;
-      line-height: 1.2;
-      color: var(--ink);
-      margin: 0;
-    }
-
-    /* Body — Inter, calm, no urgency */
-    p {
-      font-family: var(--font-sans);
-      font-size: 1rem;
-      color: var(--ink-secondary);
-      line-height: 1.6;
-      margin: 0;
-    }
-
-    /* Facts — JetBrains Mono, restrained */
-    .facts {
-      font-family: var(--font-mono);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-family: var(--f-sans);
       font-size: 0.8125rem;
-      color: var(--ink-muted);
-      margin-top: 0.5rem;
+      font-weight: 500;
+      padding: 0.3rem 0.75rem 0.3rem 0.625rem;
+      border-radius: 999px;
+      color: var(--c-block);
+      background: color-mix(in srgb, var(--c-block) 8%, transparent);
+      border: 1px solid color-mix(in srgb, var(--c-block) 18%, transparent);
+      margin-bottom: 1.25rem;
+    }
+    .chip::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
     }
 
-    /* Buttons */
+    h1 {
+      font-family: var(--f-serif);
+      font-size: clamp(2rem, 6.5vw, 2.75rem);
+      font-weight: 600;
+      line-height: 1.12;
+      letter-spacing: -0.015em;
+      text-wrap: balance;
+      color: var(--c-ink);
+      margin: 0 0 1rem;
+    }
+
+    p {
+      font-size: 1.0625rem;
+      line-height: 1.6;
+      color: var(--c-ink-2);
+      max-width: 26rem;
+      margin: 0;
+      text-wrap: pretty;
+    }
+
+    /* blocked.js fills this. Collapses when empty. */
+    .facts {
+      font-family: var(--f-mono);
+      font-size: 0.8125rem;
+      color: var(--c-ink-3);
+      margin-top: 1.5rem;
+      padding: 0.625rem 0.875rem;
+      border: 1px solid var(--c-border);
+      border-radius: 8px;
+      background: var(--c-bg-subtle);
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+    .facts:empty { display: none; }
+
     .actions {
       display: flex;
       gap: 0.75rem;
-      flex-wrap: wrap;
       justify-content: center;
-      margin-top: 0.5rem;
+      flex-wrap: wrap;
+      margin-top: 2rem;
     }
 
     .btn {
-      font-family: var(--font-sans);
+      font-family: var(--f-sans);
       font-size: 0.9375rem;
       font-weight: 500;
-      padding: 0.625rem 1.25rem;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--ink);
+      line-height: 1;
+      padding: 0.8125rem 1.5rem;
+      border-radius: 10px;
+      border: 1px solid var(--c-border);
+      background: transparent;
+      color: var(--c-ink);
       cursor: pointer;
-      transition: all 0.15s ease;
+      transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
     }
-
-    .btn:hover {
-      background: var(--surface-subtle);
-      border-color: var(--border);
+    .btn:hover { background: var(--c-bg-subtle); }
+    .btn:active { transform: translateY(1px); }
+    .btn:focus-visible {
+      outline: 2px solid var(--c-accent);
+      outline-offset: 3px;
     }
 
     .btn-primary {
-      background: var(--cobalt);
-      color: white;
-      border-color: var(--cobalt);
+      background: var(--c-accent);
+      border-color: var(--c-accent);
+      color: #fff;
     }
-
     .btn-primary:hover {
-      background: var(--cobalt-deep);
-      border-color: var(--cobalt-deep);
+      background: var(--c-accent-d);
+      border-color: var(--c-accent-d);
     }
 
-    /* Footer note — mono, quiet */
     .note {
-      font-family: var(--font-mono);
-      font-size: 0.75rem;
-      color: var(--ink-muted);
-      margin-top: 0.5rem;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin-top: 2.5rem;
+      font-size: 0.8125rem;
+      color: var(--c-ink-3);
+    }
+    .note svg { width: 14px; height: 14px; flex: none; }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --c-bg:        var(--surface, #14130f);
+        --c-bg-subtle: var(--surface-subtle, #1d1b17);
+        --c-border:    var(--border, #2e2b25);
+        --c-ink:       var(--ink, #f1eee8);
+        --c-ink-2:     var(--ink-secondary, #b4afa6);
+        --c-ink-3:     var(--ink-muted, #7d786f);
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .btn { transition: none; }
     }
   </style>
 </head>
 <body>
-  <div class="card">
+    <img src="assets/background.png" alt="" class="background-image">
+  <main>
     <img src="assets/mascot.png" alt="" class="mascot">
+
     <span class="chip">Blocked</span>
+
     <h1>This site is not<br>on your path today.</h1>
-    <p>
-      The domain was blocked by PornBlock's local filter.
-      Nothing here left your browser.
-    </p>
+
+    <p>PornBlock's local filter stopped this page from loading.</p>
+
     <div class="facts" id="facts"></div>
+
     <div class="actions">
-      <button class="btn btn-primary" id="goBackBtn">Go back</button>
-      <button class="btn" id="closeTabBtn">Close tab</button>
+      <button class="btn btn-primary" id="goBackBtn" type="button">Go back</button>
+      <button class="btn" id="closeTabBtn" type="button">Close tab</button>
     </div>
-    <div class="note">runs on-device · nothing leaves your browser</div>
-  </div>
+
+    <div class="note">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="7" width="10" height="7" rx="1.5"/>
+        <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>
+      </svg>
+      Runs on-device. Nothing leaves your browser.
+    </div>
+  </main>
 
   <script src="blocked.js"></script>
 </body>

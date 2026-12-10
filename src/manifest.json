@@ -8,7 +8,8 @@
     "offscreen",
     "storage",
     "alarms",
-    "declarativeNetRequest"
+    "declarativeNetRequest",
+    "tabs"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -27,6 +28,7 @@
       "js": [
         "content/core.js",
         "content/occlusion.js",
+        "content/tripwire.js",
         "content/discovery.js",
         "content/sampler.js",
         "content/backgrounds.js",
