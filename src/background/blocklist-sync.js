@@ -18,6 +18,8 @@ const SYNC_RULE_ID_COUNT = 24_000; // headroom within the 30k safe dynamic budge
 // Must match BATCH_SIZE in scripts/build-blocklist.js
 const BATCH_SIZE = 800;
 
+export { SYNC_RULE_ID_BASE, SYNC_RULE_ID_COUNT, BATCH_SIZE };
+
 function parseHosts(text) {
   const domains = new Set();
   for (const line of text.split("\n")) {

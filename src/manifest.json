@@ -18,29 +18,75 @@
     "type": "module"
   },
   "incognito": "split",
-  "content_scripts": [{
-    "matches": ["<all_urls>"],
-    "js": ["content/core.js", "content/occlusion.js", "content/discovery.js", "content/sampler.js", "content/backgrounds.js", "content/init.js"],
-    "css": ["content.css"],
-    "run_at": "document_start",
-    "all_frames": true
-  }],
-  "action": { 
-    "default_popup": "popup.html" 
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content/core.js",
+        "content/occlusion.js",
+        "content/discovery.js",
+        "content/sampler.js",
+        "content/backgrounds.js",
+        "content/init.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html"
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
   },
-  "web_accessible_resources": [{
-    "resources": ["vendor/*", "blocked.html"],
-    "matches": ["<all_urls>"]
-  }],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "vendor/*",
+        "blocked.html",
+        "blocked.js",
+        "theme.css",
+        "assets/*",
+        "fonts/*"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ],
   "declarative_net_request": {
     "rule_resources": [
-      { "id": "porn-1", "enabled": true, "path": "rules/porn-1.json" },
-      { "id": "porn-2", "enabled": true, "path": "rules/porn-2.json" },
-      { "id": "porn-3", "enabled": true, "path": "rules/porn-3.json" },
-      { "id": "porn-4", "enabled": true, "path": "rules/porn-4.json" }
+      {
+        "id": "porn-1",
+        "enabled": true,
+        "path": "rules/porn-1.json"
+      },
+      {
+        "id": "porn-2",
+        "enabled": true,
+        "path": "rules/porn-2.json"
+      },
+      {
+        "id": "porn-3",
+        "enabled": true,
+        "path": "rules/porn-3.json"
+      },
+      {
+        "id": "porn-4",
+        "enabled": true,
+        "path": "rules/porn-4.json"
+      }
     ]
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
   }
 }

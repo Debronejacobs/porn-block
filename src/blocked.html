@@ -3,71 +3,145 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Content Blocked — PornBlock</title>
+  <title>PornBlock — Calm</title>
+  <link rel="stylesheet" href="theme.css">
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    /* Block page — the most-visited surface. Treat like a book cover. */
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #fafafa;
-      color: #1a1a1a;
+      min-height: 100vh;
       display: flex;
+      flex-direction: column;
       align-items: center;
       justify-content: center;
-      min-height: 100vh;
       padding: 2rem;
+      background: var(--surface);
     }
-    .container {
-      background: white;
-      border-radius: 12px;
-      box-shadow: 0 2px 12px rgba(0,0,0,0.08);
-      padding: 2.5rem;
-      max-width: 480px;
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      padding: 3rem 2.5rem;
+      max-width: 420px;
       width: 100%;
       text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1.5rem;
     }
-    .icon { font-size: 48px; margin-bottom: 1rem; }
-    h1 { font-size: 1.5rem; margin-bottom: 0.5rem; }
-    p { color: #666; line-height: 1.6; margin-bottom: 1rem; }
-    .details {
-      font-size: 0.85rem;
-      color: #888;
-      margin-top: 1.5rem;
-      padding-top: 1rem;
-      border-top: 1px solid #eee;
+
+    /* Mascot — small, non-dominant, quiet presence */
+    .mascot {
+      width: 96px;
+      height: auto;
+      opacity: 0.9;
     }
-    .btn {
+
+    /* Verdict chip — the ONLY red on the page */
+    .chip {
       display: inline-block;
-      padding: 0.75rem 1.5rem;
-      border-radius: 6px;
-      font-weight: 600;
-      text-decoration: none;
-      cursor: pointer;
-      border: none;
-      font-size: 1rem;
-      margin: 0.25rem;
-      transition: background 0.15s;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 0.35rem 0.75rem;
+      border-radius: 999px;
+      background: rgba(214, 69, 61, 0.08);
+      color: var(--verdict-block);
+      border: 1px solid rgba(214, 69, 61, 0.15);
     }
-    .btn-primary { background: #0066cc; color: white; }
-    .btn-primary:hover { background: #0052a3; }
-    .btn-secondary { background: #f0f0f0; color: #333; }
-    .btn-secondary:hover { background: #e0e0e0; }
+
+    /* Headline — Playfair, calm, editorial */
+    h1 {
+      font-family: var(--font-serif);
+      font-size: 2.25rem;
+      font-weight: 600;
+      line-height: 1.2;
+      color: var(--ink);
+      margin: 0;
+    }
+
+    /* Body — Inter, calm, no urgency */
+    p {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      color: var(--ink-secondary);
+      line-height: 1.6;
+      margin: 0;
+    }
+
+    /* Facts — JetBrains Mono, restrained */
+    .facts {
+      font-family: var(--font-mono);
+      font-size: 0.8125rem;
+      color: var(--ink-muted);
+      margin-top: 0.5rem;
+    }
+
+    /* Buttons */
+    .actions {
+      display: flex;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      justify-content: center;
+      margin-top: 0.5rem;
+    }
+
+    .btn {
+      font-family: var(--font-sans);
+      font-size: 0.9375rem;
+      font-weight: 500;
+      padding: 0.625rem 1.25rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .btn:hover {
+      background: var(--surface-subtle);
+      border-color: var(--border);
+    }
+
+    .btn-primary {
+      background: var(--cobalt);
+      color: white;
+      border-color: var(--cobalt);
+    }
+
+    .btn-primary:hover {
+      background: var(--cobalt-deep);
+      border-color: var(--cobalt-deep);
+    }
+
+    /* Footer note — mono, quiet */
+    .note {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--ink-muted);
+      margin-top: 0.5rem;
+    }
   </style>
 </head>
 <body>
-  <div class="container">
-    <div class="icon">🛡️</div>
-    <h1>Site Blocked</h1>
-    <p>This page was blocked because its domain is on the porn blocklist
-       (StevenBlack/hosts, porn-only list, synced daily).</p>
-    <p>If a site was blocked incorrectly, you can unblock it in the
-       extension's options.</p>
-
-    <button class="btn btn-primary" id="goBackBtn">Go back</button>
-    <button class="btn btn-secondary" id="closeTabBtn">Close tab</button>
-
-    <div class="details">
-      <p>Blocked by PornBlock — local, on-device filtering. Nothing leaves your browser.</p>
+  <div class="card">
+    <img src="assets/mascot.png" alt="" class="mascot">
+    <span class="chip">Blocked</span>
+    <h1>This site is not<br>on your path today.</h1>
+    <p>
+      The domain was blocked by PornBlock's local filter.
+      Nothing here left your browser.
+    </p>
+    <div class="facts" id="facts"></div>
+    <div class="actions">
+      <button class="btn btn-primary" id="goBackBtn">Go back</button>
+      <button class="btn" id="closeTabBtn">Close tab</button>
     </div>
+    <div class="note">runs on-device · nothing leaves your browser</div>
   </div>
 
   <script src="blocked.js"></script>

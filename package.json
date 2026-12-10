@@ -5,5 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "bun run build.js"
+  },
+  "dependencies": {
+    "woff2-encoder": "^2.0.0"
   }
 }

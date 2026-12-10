@@ -2,17 +2,83 @@
 <html>
   <head>
     <meta charset="utf-8">
+    <link rel="stylesheet" href="theme.css">
     <style>
-      body { width: 220px; font: 13px system-ui; padding: 12px; }
-      label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-      #stats { margin-top: 8px; color: #555; }
+      /* Popup — status only, no controls */
+      body {
+        width: 240px;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .header img {
+        width: 32px;
+        height: 32px;
+      }
+
+      .header h1 {
+        font-family: var(--font-sans);
+        font-size: 0.9375rem;
+        font-weight: 600;
+        color: var(--ink);
+        margin: 0;
+      }
+
+      .display {
+        font-family: var(--font-serif);
+        font-size: 2rem;
+        font-weight: 400;
+        color: var(--ink);
+        margin: 0;
+        line-height: 1.2;
+      }
+
+      .subtitle {
+        font-family: var(--font-sans);
+        font-size: 0.75rem;
+        color: var(--ink-muted);
+        margin: 0;
+      }
+
+      .today {
+        font-family: var(--font-mono);
+        font-size: 0.8125rem;
+        color: var(--ink-muted);
+      }
+
+      .domains {
+        font-family: var(--font-mono);
+        font-size: 0.6875rem;
+        color: var(--ink-muted);
+        line-height: 1.4;
+      }
+
+      .footer {
+        font-family: var(--font-mono);
+        font-size: 0.6875rem;
+        color: var(--ink-muted);
+        margin-top: 8px;
+      }
     </style>
   </head>
   <body>
-    <label>
-      <input type="checkbox" id="en" checked> Classifier enabled
-    </label>
-    <div id="stats"></div>
-    <script src="popup.js"></script>
+    <div class="header">
+      <img src="assets/mascot-96.png" alt="">
+      <h1>PornBlock</h1>
+    </div>
+    <h2 class="display" id="day-number">Day 1</h2>
+    <p class="subtitle" id="subtitle">since install</p>
+    <div class="today" id="today-count"></div>
+    <div class="domains" id="top-domains"></div>
+    <div class="footer">on-device · nothing leaves your browser</div>
+    <script type="module" src="popup.js"></script>
   </body>
 </html>

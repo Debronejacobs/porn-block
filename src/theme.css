@@ -1,0 +1,105 @@
+/* Theme tokens — single-source design system.
+   All UI surfaces (block page, popup, options, etc.) must use these variables.
+   Fonts are local woff2 (latin-only) for offline reliability. */
+
+:root {
+  --cobalt: #1544EC;
+  --cobalt-deep: #0E34C2;
+  --cobalt-soft: #EEF3FF;
+  --cobalt-tint: rgba(21,68,236,.10);
+  --verdict-block: #D6453D;
+  --ink: #0B0D12;
+  --ink-secondary: #525866;
+  --ink-muted: #6C7382;
+  --surface: #FFFFFF;
+  --surface-subtle: #F7F8FB;
+  --border: #E6E9F0;
+  --radius-card: 22px;
+  --radius-console: 16px;
+  --font-serif: "Playfair Display", Georgia, serif;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", "Fira Code", monospace;
+  --max-w: 1200px;
+}
+
+/* Font declarations — local woff2 files, latin-only, swap for instant paint. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/inter-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("fonts/inter-500.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("fonts/inter-600.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/jetbrainsmono-400.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("fonts/jetbrainsmono-500.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Playfair Display";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("fonts/playfair-600.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Playfair Display";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("fonts/playfair-700.woff2") format("woff2");
+}
+
+/* Base: reset box model, set Inter as body default, and define shared
+   utility classes for the three font roles. */
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  color: var(--ink);
+  background: var(--surface);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-sans);
+  font-weight: 600;
+}
+
+/* Utility: display/hero — Playfair serif, only for block page + major headings */
+.display {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+/* Utility: mono — for URLs, domains, counts, streak numbers, pipeline logs */
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}

@@ -64,7 +64,10 @@ function buildRules(batches) {
     rules.push({
       id: ruleId++,
       priority: 2,
-      action: { type: "redirect", redirect: { extensionPath: "/blocked.html" } },
+      action: {
+        type: "redirect",
+        redirect: { extensionPath: "/blocked.html" }
+      },
       condition: { requestDomains: batch, resourceTypes: ["main_frame"] }
     });
   }

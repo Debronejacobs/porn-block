@@ -141,7 +141,13 @@ function consider(img) {
   if (cachedProbs) {
     const verdict = verdictFromProbs(cachedProbs);
     console.log("[pornblock] [cache] " + (verdict || "SFW"), url);
-    if (verdict && enabled) occlude(img, verdict);
+    if (verdict && enabled) {
+      occlude(img, verdict);
+      try {
+        const host = new URL(url).hostname;
+        chrome.runtime.sendMessage({ type: "STATS_BLOCK", domain: host });
+      } catch {}
+    }
     else img.classList.remove("nsfw-pending");
     img.dataset.nsfwClassified = url;
     return;
@@ -223,7 +229,13 @@ function consider(img) {
           { NSFL: nsfl.toFixed(3), NSFW: nsfw.toFixed(3), SFW: res.probs[2].toFixed(3) },
           url
         );
-        if (verdict && enabled) occlude(img, verdict);
+        if (verdict && enabled) {
+          occlude(img, verdict);
+          try {
+            const host = new URL(url).hostname;
+            chrome.runtime.sendMessage({ type: "STATS_BLOCK", domain: host });
+          } catch {}
+        }
         else img.classList.remove("nsfw-pending"); // SFW — render normally
       })
       .catch((e) => {

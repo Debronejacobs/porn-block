@@ -35,14 +35,8 @@ const PROXIMITY = 400; // px beyond viewport where we start classifying
 const ANIMATED_RE = /\.(gif|webp|apng)($|[?#])/i; // animated formats -> frame sampler
 const DATA_URL_MAX = 4_000_000; // chars — beyond this the embedded payload is not worth classifying
 
-let enabled = true;
-chrome.storage.local.get({ enabled: true }, (v) => { enabled = v.enabled; });
-chrome.storage.onChanged.addListener((ch, area) => {
-  if (area !== "local" || !ch.enabled) return;
-  enabled = ch.enabled.newValue;
-  if (!enabled) revealAll();
-  else rearmMedia();
-});
+// Always on by product design — no off switch exists. See design.md / TODO.md.
+const enabled = true;
 
 // Content-side URL verdict cache: instant verdicts for repeated URLs
 // (avatars, emojis, CDN thumbnails) without IPC/fetch/model round-trips.

@@ -2,9 +2,32 @@
 // forwards classification requests to it. Manages blocklist sync alarms.
 
 import { registerAlarms } from "./background/alarms.js";
+import { initStats, recordBlock, getStats, getTodayCount } from "./background/stats.js";
+import { setupDnrRedirect } from "./background/dnr-redirect.js";
 
 // Register alarms at the top level of the service worker
 registerAlarms();
+
+// Register DNR redirect handler so main_frame blocks navigate to blocked.html
+setupDnrRedirect();
+
+// Initialize stats database
+initStats().catch(() => {});
+
+
+// Badge: cobalt background, text = today's block count (empty at 0).
+(async () => {
+  try {
+    chrome.action.setBadgeBackgroundColor({ color: "#1544EC" });
+    const todayCount = await getTodayCount();
+    chrome.action.setBadgeText({ text: todayCount > 0 ? String(todayCount) : "" });
+  } catch (e) {
+    console.warn("[pornblock] badge init failed:", e?.message || e);
+  }
+})();
+
+
+
 
 let creating; // in-flight createDocument promise
 
@@ -36,7 +59,7 @@ async function ensureOffscreen() {
   await creating;
 }
 // Warm the offscreen model ahead of the first classification so the 13 MB
-// fetch + ORT session init isn't on the critical path of the first image.
+// fetch + ORT session init aren't on the critical path of the first image.
 // The offscreen doc outlives the worker, so this loads once, not per wake.
 ensureOffscreen().catch((e) => console.warn("[pornblock] offscreen warm failed:", e?.message || e));
 
@@ -45,35 +68,53 @@ async function bumpStats(ms) {
   await chrome.storage.local.set({ count: count + 1, lastMs: ms });
 }
 
-chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+chrome.runtime.onMessage.addListener(async (msg, sender, respond) => {
   if (msg?.target === "offscreen") return; // ignore our own forwarded messages
-  if (msg?.type !== "CLASSIFY_URL" && msg?.type !== "CLASSIFY_FRAME") return;
+  if (msg?.type !== "CLASSIFY_URL" && msg?.type !== "CLASSIFY_FRAME" && msg?.type !== "STATS_BLOCK" && msg?.type !== "GET_STATS") return;
 
-  (async () => {
-    try {
-      await ensureOffscreen();
-      const result = await chrome.runtime.sendMessage({
-        target: "offscreen",
-        type: msg.type,
-        url: msg.url,
-        dataUrl: msg.dataUrl,
-        reqId: msg.reqId,
-      });
-      if (result?.ok && typeof result.ms === "number" && result.source !== "cache") {
-        bumpStats(result.ms).catch(() => {});
-      }
-      respond(result);
-    } catch (e) {
-      respond({ reqId: msg.reqId, ok: false, error: String(e?.message || e) });
+  try {
+    if (msg?.type === "GET_STATS") {
+      const stats = await getStats();
+      const todayCount = await getTodayCount();
+
+      chrome.action.setBadgeText({ text: todayCount > 0 ? String(todayCount) : "" }).catch(() => {});
+      respond({ ...stats, todayCount });
+      return;
     }
-  })();
-  return true; // async response
+
+    if (msg?.type === "STATS_BLOCK") {
+      if (msg?.domain) {
+        await recordBlock(msg.domain);
+      }
+      const todayCount = await getTodayCount();
+      chrome.action.setBadgeText({ text: todayCount > 0 ? String(todayCount) : "" }).catch(() => {});
+      respond({ ok: true });
+      return;
+    }
+
+    await ensureOffscreen();
+    const result = await chrome.runtime.sendMessage({
+      target: "offscreen",
+      type: msg.type,
+      url: msg.url,
+      dataUrl: msg.dataUrl,
+      reqId: msg.reqId,
+    });
+    if (result?.ok && typeof result.ms === "number" && result.source !== "cache") {
+      bumpStats(result.ms).catch(() => {});
+    }
+    respond(result);
+  } catch (e) {
+    respond({ error: String(e?.message || e) });
+  }
 });
 
 chrome.runtime.onInstalled.addListener(async (details) => {
   try {
-    const { enabled } = await chrome.storage.local.get({ enabled: true });
-    await chrome.storage.local.set({ enabled });
+    const v = await chrome.storage.local.get({ firstRun: null });
+    if (!v.firstRun) {
+      await chrome.storage.local.set({ firstRun: Date.now() });
+    }
 
     if (details.reason !== "install") return;
 
