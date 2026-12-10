@@ -68,45 +68,46 @@ async function bumpStats(ms) {
   await chrome.storage.local.set({ count: count + 1, lastMs: ms });
 }
 
-chrome.runtime.onMessage.addListener(async (msg, sender, respond) => {
-  if (msg?.target === "offscreen") return; // ignore our own forwarded messages
+chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+  if (msg?.target === "offscreen") return;
   if (msg?.type !== "CLASSIFY_URL" && msg?.type !== "CLASSIFY_FRAME" && msg?.type !== "STATS_BLOCK" && msg?.type !== "GET_STATS") return;
 
-  try {
-    if (msg?.type === "GET_STATS") {
-      const stats = await getStats();
-      const todayCount = await getTodayCount();
-
-      chrome.action.setBadgeText({ text: todayCount > 0 ? String(todayCount) : "" }).catch(() => {});
-      respond({ ...stats, todayCount });
-      return;
-    }
-
-    if (msg?.type === "STATS_BLOCK") {
-      if (msg?.domain) {
-        await recordBlock(msg.domain);
+  (async () => {
+    try {
+      if (msg?.type === "GET_STATS") {
+        const stats = await getStats();
+        const todayCount = await getTodayCount();
+        chrome.action.setBadgeText({ text: todayCount > 0 ? String(todayCount) : "" }).catch(() => {});
+        respond({ ...stats, todayCount });
+        return;
       }
-      const todayCount = await getTodayCount();
-      chrome.action.setBadgeText({ text: todayCount > 0 ? String(todayCount) : "" }).catch(() => {});
-      respond({ ok: true });
-      return;
+      if (msg?.type === "STATS_BLOCK") {
+        if (msg?.domain) {
+          await recordBlock(msg.domain);
+        }
+        const todayCount = await getTodayCount();
+        chrome.action.setBadgeText({ text: todayCount > 0 ? String(todayCount) : "" }).catch(() => {});
+        respond({ ok: true });
+        return;
+      }
+      await ensureOffscreen();
+      const result = await chrome.runtime.sendMessage({
+        target: "offscreen",
+        type: msg.type,
+        url: msg.url,
+        dataUrl: msg.dataUrl,
+        reqId: msg.reqId,
+      });
+      if (result?.ok && typeof result.ms === "number" && result.source !== "cache") {
+        bumpStats(result.ms).catch(() => {});
+      }
+      respond(result);
+    } catch (e) {
+      respond({ error: String(e?.message || e) });
     }
+  })();
 
-    await ensureOffscreen();
-    const result = await chrome.runtime.sendMessage({
-      target: "offscreen",
-      type: msg.type,
-      url: msg.url,
-      dataUrl: msg.dataUrl,
-      reqId: msg.reqId,
-    });
-    if (result?.ok && typeof result.ms === "number" && result.source !== "cache") {
-      bumpStats(result.ms).catch(() => {});
-    }
-    respond(result);
-  } catch (e) {
-    respond({ error: String(e?.message || e) });
-  }
+  return true;
 });
 
 chrome.runtime.onInstalled.addListener(async (details) => {

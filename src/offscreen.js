@@ -410,15 +410,14 @@ async function processClassifyFrame(dataUrl, respond, reqId) {
 
 // Message handler
 
-// Message handler
-chrome.runtime.onMessage.addListener(async (msg, sender, respond) => {
+chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (msg?.target !== "offscreen") return;
   if (msg?.type !== "CLASSIFY_URL" && msg?.type !== "CLASSIFY_FRAME") return;
 
   if (msg?.type === "CLASSIFY_URL") {
-    await processClassifyUrl(msg.url, respond, msg.reqId);
+    processClassifyUrl(msg.url, respond, msg.reqId);
   } else if (msg?.type === "CLASSIFY_FRAME") {
-    await processClassifyFrame(msg.dataUrl, respond, msg.reqId);
+    processClassifyFrame(msg.dataUrl, respond, msg.reqId);
   }
   return true;
 });
