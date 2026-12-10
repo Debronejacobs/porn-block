@@ -1,6 +1,5 @@
 // blocked.js — logic for the block page (external file: extension CSP forbids inline scripts)
 
-const goBackBtn = document.getElementById("goBackBtn");
 const closeTabBtn = document.getElementById("closeTabBtn");
 const factsEl = document.getElementById("facts");
 
@@ -58,13 +57,6 @@ function renderFacts() {
   factsEl.textContent = labels.join(" • ");
 }
 
-goBackBtn.addEventListener("click", () => {
-  if (history.length > 1) {
-    history.back();
-  } else {
-    window.location.href = "https://www.google.com";
-  }
-});
 
 closeTabBtn.addEventListener("click", () => {
   window.close();
