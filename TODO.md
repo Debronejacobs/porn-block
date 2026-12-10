@@ -22,7 +22,7 @@
 - [x] Streak: consecutive days with zero blocks; configurable reset (0 vs 1)
 - [x] Popup revamp: "Day N", today's block count, top domains (status only, no controls)
 - [x] Action badge: today's block count (cobalt, empty at 0)
-- [ ] Daily browsing stats: attempts by time-of-day (heatmap row), top blocked domains
+- [x] Daily browsing stats: attempts by time-of-day (heatmap row), top blocked domains
 
 ## Phase 3 — Options page (the real UI)
 - [ ] `options.html/js` + `chrome.runtime.onInstalled` deep-link; replace/extend popup's role

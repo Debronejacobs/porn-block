@@ -6,30 +6,73 @@
     <style>
       /* Popup — status only, no controls */
       body {
-        width: 240px;
-        padding: 16px;
+        width: 360px;
+        padding: 0;
+        margin: 0;
         display: flex;
         flex-direction: column;
-        gap: 12px;
+        font-family: var(--font-sans);
       }
 
       .header {
         display: flex;
         align-items: center;
-        gap: 10px;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 16px;
+        background: var(--cobalt);
+        color: white;
       }
 
-      .header img {
+      .header-left {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .header-left img {
         width: 32px;
         height: 32px;
+        opacity: 0.9;
       }
 
-      .header h1 {
-        font-family: var(--font-sans);
-        font-size: 0.9375rem;
+      .header-left h1 {
+        font-family: var(--font-serif);
+        font-size: 1.25rem;
         font-weight: 600;
-        color: var(--ink);
         margin: 0;
+        letter-spacing: -0.02em;
+      }
+
+      .gear-btn {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 20px;
+        height: 20px;
+        border: none;
+        background: transparent;
+        color: white;
+        opacity: 0.7;
+        cursor: pointer;
+        padding: 0;
+        transition: opacity 0.15s ease;
+      }
+
+      .gear-btn:hover {
+        opacity: 1;
+      }
+
+      .gear-icon {
+        width: 16px;
+        height: 16px;
+      }
+
+      .content {
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
       }
 
       .display {
@@ -43,41 +86,113 @@
 
       .subtitle {
         font-family: var(--font-sans);
-        font-size: 0.75rem;
-        color: var(--ink-muted);
-        margin: 0;
-      }
-
-      .today {
-        font-family: var(--font-mono);
         font-size: 0.8125rem;
         color: var(--ink-muted);
+        margin: 0;
+        font-weight: 500;
+      }
+
+      .today-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 12px;
+        background: var(--cobalt-tint);
+        color: var(--cobalt-deep);
+        font-family: var(--font-mono);
+        font-size: 0.875rem;
+        font-weight: 500;
+        border-radius: 999px;
       }
 
       .domains {
         font-family: var(--font-mono);
-        font-size: 0.6875rem;
+        font-size: 0.75rem;
         color: var(--ink-muted);
         line-height: 1.4;
+        margin: 0;
+        white-space: pre-line;
+      }
+
+      .heatmap-row {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 2px;
+        height: 40px;
+        padding-bottom: 4px;
+      }
+
+      .heatmap-cell {
+        flex: 1;
+        max-width: 14px;
+        height: 16px;
+        border-radius: 2px;
+        background: var(--cobalt);
+        opacity: 0.15;
+        transition: opacity 0.15s ease;
+      }
+
+      .heatmap-cell.active {
+        opacity: 0.85;
+      }
+
+      .heatmap-ticks {
+        display: flex;
+        justify-content: space-between;
+        font-family: var(--font-mono);
+        font-size: 0.6rem;
+        color: var(--ink-muted);
+        padding-top: 4px;
+        margin: 0;
       }
 
       .footer {
         font-family: var(--font-mono);
         font-size: 0.6875rem;
         color: var(--ink-muted);
-        margin-top: 8px;
+        margin: 0;
+        text-align: center;
+        padding: 12px 16px 16px;
+        letter-spacing: 0.01em;
+      }
+
+      .error-message {
+        color: var(--verdict-block);
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        text-align: center;
+        padding: 16px;
+        margin: 0;
       }
     </style>
   </head>
   <body>
     <div class="header">
-      <img src="assets/mascot-96.png" alt="">
-      <h1>PornBlock</h1>
+      <div class="header-left">
+        <img src="assets/mascot-96.png" alt="PornBlock">
+        <h1>PornBlock</h1>
+      </div>
+      <button class="gear-btn" id="gear-btn" title="Settings">
+        <svg class="gear-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0-.33-1.82l-2.48-3.04a1.65 1.65 0 0 0-1.42-.61h-5.85a1.65 1.65 0 0 0-1.42.61l-2.48 3.04a1.65 1.65 0 0 0-.33 1.82v.28a1.65 1.65 0 0 0 .33 1.82l2.48 3.04a1.65 1.65 0 0 0 1.42.61h5.85a1.65 1.65 0 0 0 1.42-.61l2.48-3.04a1.65 1.65 0 0 0 .33-1.82v-.28z"></path>
+        </svg>
+      </button>
     </div>
-    <h2 class="display" id="day-number">Day 1</h2>
-    <p class="subtitle" id="subtitle">since install</p>
-    <div class="today" id="today-count"></div>
-    <div class="domains" id="top-domains"></div>
+    <div class="content">
+      <h2 class="display" id="day-number">Day 1</h2>
+      <p class="subtitle" id="subtitle">since install</p>
+      <div class="today-chip" id="today-count"></div>
+      <div class="domains" id="top-domains"></div>
+      <div class="heatmap-wrapper">
+        <div class="heatmap-row" id="heatmap-row"></div>
+        <p class="heatmap-ticks">
+          <span>0</span><span></span><span></span><span></span><span>6</span><span></span><span></span><span></span><span>12</span><span></span><span></span><span></span><span>18</span><span></span><span></span><span></span><span>23</span>
+        </p>
+      </div>
+    </div>
+    <footer class="footer">on-device · nothing leaves your browser</footer>
     <div class="footer">on-device · nothing leaves your browser</div>
     <script type="module" src="popup.js"></script>
   </body>

@@ -17,6 +17,7 @@
     "service_worker": "background.js",
     "type": "module"
   },
+  "options_page": "options.html",
   "incognito": "split",
   "content_scripts": [
     {

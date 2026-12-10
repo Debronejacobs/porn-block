@@ -1,9 +1,9 @@
 // stats.js — IndexedDB-based block counters (SW-only).
-// Day counters: { id: "day:2026-12-10", kind: "day", count: n, ts: Date.now() }
+// Day counters: { id: "day:2026-12-10", kind: "day", count: n, ts: Date.now(), hours: [24] }
 // Domain counters: { id: "domain:reddit.com", kind: "domain", count: n, ts: Date.now() }
 
 const DB_NAME = "pornblock_stats";
-const DB_VERSION = 1;
+const DB_VERSION = 2; // bumped for hours array
 const STORE_NAME = "blocks";
 
 /**
@@ -43,6 +43,7 @@ function openDB() {
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME, { keyPath: "id" });
       }
+      // No schema migration needed; hours array is optional for old records
     };
   });
 }
@@ -96,6 +97,7 @@ export async function initStats() {
  * Record a block for the given domain. Updates both daily and domain counters
  * in a single transaction. Fire-and-forget - never rejects uncaught.
  * If the normalized host is empty (e.g., blob: URLs), only the day counter is updated.
+ * Also increments the hour histogram for today's record.
  */
 export async function recordBlock(domain) {
   try {
@@ -108,9 +110,19 @@ export async function recordBlock(domain) {
     const domainKey = `domain:${normalizedHost}`;
 
     // Get and increment day counter
-    const dayRecord = (await idbGet(store, dayKey)) || { id: dayKey, kind: "day", count: 0, ts: now };
+    const dayRecord = (await idbGet(store, dayKey)) || { id: dayKey, kind: "day", count: 0, ts: now, hours: Array(24).fill(0) };
     dayRecord.count += 1;
     dayRecord.ts = now;
+
+    // Increment hour histogram (local time)
+    const currentHour = new Date().getHours();
+    if (dayRecord.hours) {
+      dayRecord.hours[currentHour] = (dayRecord.hours[currentHour] || 0) + 1;
+    } else {
+      dayRecord.hours = Array(24).fill(0);
+      dayRecord.hours[currentHour] = 1;
+    }
+
     store.put(dayRecord);
 
     // Only increment domain counter if domain is a non-empty string
@@ -132,6 +144,7 @@ export async function recordBlock(domain) {
  * Get all stats: days and domains sorted appropriately, with cleanDays.
  * cleanDays = days since the last day with count >= 1.
  * Returns null if no day records with count >= 1 exist (data unknown).
+ * Also returns todayHours array (24 entries) for the heatmap.
  */
 export async function getStats() {
   try {
@@ -144,10 +157,16 @@ export async function getStats() {
 
     const days = [];
     const domains = [];
+    let todayHours = Array(24).fill(0);
 
     for (const rec of all) {
       if (rec.kind === "day") {
         days.push({ date: rec.id.replace("day:", ""), count: rec.count });
+        // Check if this is today's record for the hours histogram
+        const today = getLocalDateString();
+        if (rec.id === `day:${today}` && Array.isArray(rec.hours)) {
+          todayHours = rec.hours;
+        }
       } else if (rec.kind === "domain") {
         const d = rec.id.replace("domain:", "");
         domains.push({ domain: d, count: rec.count, ts: rec.ts });
@@ -188,10 +207,10 @@ export async function getStats() {
       }
     }
 
-    return { days, domains, cleanDays };
+    return { days, domains, cleanDays, todayHours };
   } catch (e) {
     console.warn("[stats] getStats failed:", e?.message || e);
-    return { days: [], domains: [], cleanDays: null };
+    return { days: [], domains: [], cleanDays: null, todayHours: Array(24).fill(0) };
   }
 }
 /**

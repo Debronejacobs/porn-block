@@ -6,10 +6,10 @@ import { initStats, recordBlock, getStats, getTodayCount } from "./background/st
 import { setupDnrRedirect } from "./background/dnr-redirect.js";
 
 // Register alarms at the top level of the service worker
-registerAlarms();
+registerAlarms().catch((e) => console.warn("[pornblock] alarm registration failed:", e?.message || e));
 
 // Register DNR redirect handler so main_frame blocks navigate to blocked.html
-setupDnrRedirect();
+setupDnrRedirect().catch((e) => console.warn("[pornblock] DNR redirect setup failed:", e?.message || e));
 
 // Initialize stats database
 initStats().catch(() => {});
@@ -151,7 +151,6 @@ async function logStaticRuleStatus() {
     console.warn("[pornblock] DNR status check failed:", e);
   }
 }
-logStaticRuleStatus();
 
 console.log("[pornblock] background worker started");
 logStaticRuleStatus();
