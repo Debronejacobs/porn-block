@@ -1,17 +1,57 @@
 // PornBlock content script — sampler. Loads 4th of 6. Depends on core.js, occlusion.js, discovery.js.
 // Provides: stopSampling, sampleEligible, startSampling, drawFrame, watchCanvas, startCanvasSampling,
 // sendSample, pumpSamples, watchPoster, classifyPoster, watchMedia, watchBlobImg.
-// Fixed 3s cadence, at most 2 concurrent samples, most-visible first; unclassifiable ⇒ leave visible.
-// a video only blocks after 2-of-last-3 samples; degenerate frames are skipped.
+// Fixed 3s cadence, at most 2 concurrent samples, most-visible first; unclassifiable => leave visible.
+// A playing video only blocks after 2-of-last-3 samples; degenerate frames are skipped.
+// A paused video gets one frame capture, and a single hit blocks it (no timer will follow up).
+
+// ---- Tunables (new in this version) ---------------------------------------
+const SAMPLER_DEBUG = false;          // verbose per-sample logging; never logs URLs
+const SAMPLER_MAX_SIDE = 1024;        // downscale video/canvas frames to this longest side
+const SAMPLER_BLOB_MAX_SIDE = 2048;   // blob images keep a higher cap (one-shot, no cadence cost)
+const CANVAS_REQUIRE_PERSIST = false; // true: canvas needs 2-of-3 like video (adds ~3s before a block)
+
+// Per-canvas state kept out of the DOM (was a full data URL in a data- attribute).
+const canvasLastHash = new WeakMap(); // el -> hash of last classified frame
+const canvasForce = new WeakSet();    // el -> bypass static-dedup once (persistence recheck)
+
+function dbg(...args) {
+  if (SAMPLER_DEBUG) console.debug("[pornblock]", ...args);
+}
+
+function isSecurityError(e) {
+  return e instanceof DOMException && e.name === "SecurityError";
+}
+
+function markUnclassifiable(el, what) {
+  el.dataset.nsfwUnclassifiable = "1"; // leave visible, never retry this source
+  dbg("unclassifiable:", what, "- leaving visible");
+  stopSampling(el);
+}
+
+// FNV-1a over the whole string + length. Cheap, and avoids keeping a
+// multi-hundred-KB data URL alive just to detect "canvas didn't change".
+function hashString(s) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0) + ":" + s.length;
+}
 
 function stopSampling(el) {
   if (el.dataset.nsfwSampleTimer) {
     clearInterval(Number(el.dataset.nsfwSampleTimer));
     delete el.dataset.nsfwSampleTimer;
   }
-  if (el.dataset.nsfwSampleReq && activeSamples.delete(el.dataset.nsfwSampleReq)) {
+  // Always clear the in-flight marker. Previously it was only cleared when the
+  // job was already active, so a job removed from the queue below left the
+  // element permanently "in flight" (sampleEligible false forever).
+  const reqId = el.dataset.nsfwSampleReq;
+  if (reqId) {
     delete el.dataset.nsfwSampleReq;
-    pumpSamples();
+    if (activeSamples.delete(reqId)) pumpSamples();
   }
   const qi = sampleQueue.findIndex((q) => q.el === el);
   if (qi !== -1) sampleQueue.splice(qi, 1);
@@ -26,82 +66,64 @@ function sampleEligible(el) {
   return true;
 }
 
+// Capture + send one video frame. Returns true if a sample was dispatched.
+function sampleVideoFrame(el, oneShot) {
+  let dataUrl;
+  try {
+    dataUrl = drawFrame(el); // throws SecurityError on a cross-origin tainted canvas
+  } catch (e) {
+    if (isSecurityError(e)) markUnclassifiable(el, "cross-origin tainted <video>");
+    else console.warn("[pornblock] frame capture failed:", e?.message || e); // retry on a later tick
+    return false;
+  }
+  if (!dataUrl || !sampleEligible(el)) return false; // degenerate frame - skip
+  const reqId = "f" + ++reqCounter;
+  el.dataset.nsfwSampleReq = reqId;
+  if (oneShot) el.dataset.nsfwPausedFrame = "1";
+  sendSample({
+    type: "CLASSIFY_FRAME",
+    reqId,
+    videoId: el.id || reqId,
+    kind: "video",
+    dataUrl,
+    ts: Math.round(performance.now()),
+  }, el, reqId, null, { oneShot });
+  return true;
+}
+
 function startSampling(el) {
   if (!sampleEligible(el)) return;
   if (el.dataset.nsfwSampleTimer) return;
   const r = el.getBoundingClientRect();
   if (Math.max(r.width, r.height) < MIN_W) return;
-  // Gate the paused one-shot with viewport proximity: only run when near.
-  // If not near: skip one-shot, let the interval tick handle it when near.
+
+  // Paused one-shot, gated by viewport proximity. Otherwise fall through and
+  // arm the interval so the first real frame is sampled once it plays.
+  // Skipped when: a poster check is pending, the poster owns the unplayed
+  // signal, or this paused frame was already sampled.
   const near = r.top < innerHeight + PROXIMITY && r.bottom > -PROXIMITY &&
                r.left < innerWidth + PROXIMITY && r.right > -PROXIMITY;
-  if (el.tagName === "VIDEO" && el.paused && el.readyState >= 2) {
-    if (!near) { /* fall through: arm the interval so the first real frame is sampled when it plays */ }
-    else if (el.dataset.nsfwPosterReq) { /* fall through: poster check pending, retry later */ }
-    else if (el.dataset.nsfwPausedFrame) { /* fall through: already sampled, interval will re-check */ }
-    else if (el.poster && isClassifiableUrl(el.poster)) { /* fall through: poster owns the unplayed signal, leave visible */ }
-    else {
-      try {
-        const dataUrl = drawFrame(el);
-        if (!dataUrl) { /* fall through: degenerate frame, interval re-checks once it plays */ }
-        else {
-          const reqId = "f" + ++reqCounter;
-          el.dataset.nsfwSampleReq = reqId;
-          el.dataset.nsfwPausedFrame = "1";
-          sendSample({
-            type: "CLASSIFY_FRAME",
-            reqId,
-            videoId: el.id || reqId,
-            kind: "video",
-            dataUrl,
-            ts: Math.round(performance.now()),
-          }, el, reqId, () => { delete el.dataset.nsfwSampleReq; });
-          return;
-        }
-      } catch (e) {
-        if (e instanceof DOMException && e.name === "SecurityError") {
-          el.dataset.nsfwUnclassifiable = "1"; // cross-origin tainted
-          console.debug("[pornblock] unclassifiable: cross-origin tainted <video>, leaving visible");
-          stopSampling(el);
-          return;
-        } else {
-          console.warn("[pornblock] frame capture failed:", e?.message || e);
-          // fall through: retry on a later tick
-        }
-      }
-    }
+  const wantsOneShot =
+    el.tagName === "VIDEO" && el.paused && el.readyState >= 2 && near &&
+    !el.dataset.nsfwPosterReq &&
+    !el.dataset.nsfwPausedFrame &&
+    !(el.poster && isClassifiableUrl(el.poster));
+  if (wantsOneShot) {
+    if (sampleVideoFrame(el, true)) return;
+    if (el.dataset.nsfwUnclassifiable) return;
+    // degenerate / transient failure: fall through and arm the interval
   }
+
   el.dataset.nsfwSampleTimer = String(setInterval(() => {
-    if (!el.isConnected) { stopSampling(el); return; } // removed from the page
-    if (el.dataset.nsfwOccluded) { stopSampling(el); return; }
+    if (!el.isConnected || el.dataset.nsfwOccluded) { stopSampling(el); return; }
     if (!sampleEligible(el)) return; // unclassifiable / in flight — tick skipped
     if (el.tagName === "VIDEO" && (el.paused || el.readyState < 2)) return; // paused: tick skipped
-    try {
-      const dataUrl = drawFrame(el); // throws SecurityError on a cross-origin tainted canvas
-      if (!dataUrl || !sampleEligible(el)) return; // degenerate frame - skip this tick
-      const reqId = "f" + ++reqCounter;
-      el.dataset.nsfwSampleReq = reqId;
-      sendSample({
-        type: "CLASSIFY_FRAME",
-        reqId,
-        videoId: el.id || reqId,
-        kind: "video",
-        dataUrl,
-        ts: Math.round(performance.now()),
-      }, el, reqId, () => { delete el.dataset.nsfwSampleReq; });
-    } catch (e) {
-      if (e instanceof DOMException && e.name === "SecurityError") {
-        el.dataset.nsfwUnclassifiable = "1"; // leave visible, never retry this source
-        console.debug("[pornblock] unclassifiable: cross-origin tainted <video>, leaving visible");
-        stopSampling(el);
-      } else {
-        console.warn("[pornblock] frame capture failed:", e?.message || e);
-      }
-    }
+    sampleVideoFrame(el, false);
   }, FRAME_CADENCE_MS));
 }
+
 // Sliding-window persistence: push this sample's verdict for el and report
-// whether the video should block now.
+// whether it should block now.
 function mediaConfirmed(el, isHit) {
   let w = mediaWindows.get(el) || [];
   w.push(isHit ? 1 : 0);
@@ -112,12 +134,14 @@ function mediaConfirmed(el, isHit) {
 
 // True when the frame is degenerate (near-black or low-contrast: buffering,
 // fades, flat fills) and must not reach the model. getImageData throws
-// SecurityError on a tainted canvas — propagates to the caller's existing
-// catch, same as toDataURL did before.
+// SecurityError on a tainted canvas — propagates to the caller's catch.
+// NOTE: the probe canvas is deliberately created per call. Drawing a
+// cross-origin source taints a canvas permanently, so a shared probe would
+// poison every later (same-origin) frame.
 function isDegenerateFrame(ctx) {
   const p = document.createElement("canvas");
   p.width = DEGEN_PROBE; p.height = DEGEN_PROBE;
-  const pc = p.getContext("2d");
+  const pc = p.getContext("2d", { willReadFrequently: true });
   pc.drawImage(ctx.canvas, 0, 0, DEGEN_PROBE, DEGEN_PROBE); // taints the probe too
   const d = pc.getImageData(0, 0, DEGEN_PROBE, DEGEN_PROBE).data;
   let sum = 0, sumsq = 0;
@@ -131,26 +155,40 @@ function isDegenerateFrame(ctx) {
   return mean < DEGEN_MAX_MEAN || variance < DEGEN_MIN_VAR;
 }
 
-function drawFrame(video) {
+// Shared capture: draw `source` onto a canvas downscaled so the longest side
+// is <= maxSide (never upscales), optionally reject degenerate frames, and
+// return a JPEG data URL. Returns null for a degenerate frame. Throws
+// SecurityError on a tainted canvas.
+function captureJpeg(source, w, h, maxSide, quality, skipDegenerateCheck = false) {
+  const scale = Math.min(1, maxSide / Math.max(w, h));
+  const cw = Math.max(1, Math.round(w * scale));
+  const ch = Math.max(1, Math.round(h * scale));
   const c = document.createElement("canvas");
-  c.width = video.videoWidth || video.clientWidth || MIN_W;
-  c.height = video.videoHeight || video.clientHeight || MIN_H;
+  c.width = cw;
+  c.height = ch;
   const ctx = c.getContext("2d");
-  ctx.drawImage(video, 0, 0, c.width, c.height);
-  if (isDegenerateFrame(ctx)) return null; // blank / buffering / fade — skip
-  return c.toDataURL("image/jpeg", 0.8); // throws SecurityError on a tainted canvas
+  if (!ctx) throw new Error("2d context unavailable");
+  ctx.drawImage(source, 0, 0, cw, ch);
+  if (!skipDegenerateCheck && isDegenerateFrame(ctx)) return null;
+  return c.toDataURL("image/jpeg", quality);
+}
+
+function drawFrame(video) {
+  const w = video.videoWidth || video.clientWidth || MIN_W;
+  const h = video.videoHeight || video.clientHeight || MIN_H;
+  return captureJpeg(video, w, h, SAMPLER_MAX_SIDE, 0.8); // null = blank / buffering / fade
 }
 
 // ---- Canvas sampling -----------------------------------------------------
 // Media rendered into <canvas> (charts, canvas-rendered photos, WebGL) is
 // never seen by the URL/img scans; the element already HOLDS its pixels, so
-// toDataURL("image/jpeg") reads them in-page. A 2D canvas is untainted
-// unless the page drew cross-origin content without CORS (then toDataURL
-// throws SecurityError -> unclassifiable, leave visible, never retry). A
-// WebGL canvas without preserveDrawingBuffer may read back a CLEARED buffer
-// from outside the page's frame: a blank frame classifies SFW - best-effort,
-// no false blocks, may miss. Like video-without-poster: no pending
-// pre-blur; detection without blur, same cadence + static-dedup.
+// they can be read in-page. A 2D canvas is untainted unless the page drew
+// cross-origin content without CORS (then reads throw SecurityError ->
+// unclassifiable, leave visible, never retry). A WebGL canvas without
+// preserveDrawingBuffer may read back a CLEARED buffer from outside the
+// page's frame: a blank frame is skipped as degenerate - best-effort, no
+// false blocks, may miss. Like video-without-poster: no pending pre-blur;
+// detection without blur, same cadence + static-dedup.
 
 function watchCanvas(el) {
   if (el.dataset.nsfwCanvasWatch) return;
@@ -167,28 +205,28 @@ function startCanvasSampling(el) {
   if (!sampleEligible(el)) return;
   if (el.dataset.nsfwSampleTimer) return;
   el.dataset.nsfwSampleTimer = String(setInterval(() => {
-    if (!el.isConnected) { stopSampling(el); return; } // removed from the page
-    if (el.dataset.nsfwOccluded) { stopSampling(el); return; } // already darkened - done
+    if (!el.isConnected || el.dataset.nsfwOccluded) { stopSampling(el); return; }
     if (!sampleEligible(el)) return; // unclassifiable / in flight - tick skipped
-    // Tainted 2D canvas -> SecurityError; a WebGL canvas without
-    // preserveDrawingBuffer may hand back a CLEARED buffer (blank frame
-    // classifies SFW - best-effort, no false block, may miss).
+    if (!el.width || !el.height) return; // zero-size canvas: nothing to read yet
+
     let dataUrl;
     try {
-      dataUrl = el.toDataURL("image/jpeg", 0.85);
+      // Downscaled like video frames; blank/flat canvases are skipped here too.
+      dataUrl = captureJpeg(el, el.width, el.height, SAMPLER_MAX_SIDE, 0.85);
     } catch (e) {
-      if (e instanceof DOMException && e.name === "SecurityError") {
-        el.dataset.nsfwUnclassifiable = "1"; // leave visible, never retry
-        console.debug("[pornblock] unclassifiable: tainted <canvas>, leaving visible");
-        stopSampling(el);
-      } else {
-        console.warn("[pornblock] canvas capture failed:", e?.message || e);
-      }
+      if (isSecurityError(e)) markUnclassifiable(el, "tainted <canvas>");
+      else console.warn("[pornblock] canvas capture failed:", e?.message || e);
       return;
     }
-    // Static-dedup: an unchanged canvas must not spam inference every tick.
-    if (el.dataset.nsfwCanvasLast === dataUrl) return;
-    el.dataset.nsfwCanvasLast = dataUrl;
+    if (!dataUrl) return; // degenerate frame - skip this tick
+
+    // Static-dedup: an unchanged canvas must not spam inference every tick,
+    // unless a persistence recheck explicitly asked for another look.
+    const hash = hashString(dataUrl);
+    const forced = canvasForce.delete(el);
+    if (!forced && canvasLastHash.get(el) === hash) return;
+    canvasLastHash.set(el, hash);
+
     const reqId = "f" + ++reqCounter;
     el.dataset.nsfwSampleReq = reqId;
     sendSample({
@@ -198,67 +236,92 @@ function startCanvasSampling(el) {
       kind: "canvas",
       dataUrl,
       ts: Math.round(performance.now()),
-    }, el, reqId, () => { delete el.dataset.nsfwSampleReq; });
+    }, el, reqId);
   }, FRAME_CADENCE_MS));
 }
 
-function sendSample(msg, el, reqId, onDone) {
+// opts.oneShot: paused-video single capture; a hit blocks immediately because
+// no timer exists to collect a second confirming sample.
+// onDone is kept for backward compatibility with other modules.
+function sendSample(msg, el, reqId, onDone, opts = {}) {
   // Most-visible first: rank = intersection ratio x on-screen area.
   let ratio = 1; // not observed yet — assume visible; mediaIo corrects it next entry
   try { ratio = mediaRatios.get(el)?.ratio || ratio; } catch {}
   const r = el.getBoundingClientRect();
   const rank = ratio * (r.width * r.height);
 
+  const applyVerdict = (verdict) => {
+    const isVideo = el.tagName === "VIDEO";
+    const isCanvas = el.tagName === "CANVAS";
+    // Persistence guards a *playing* video against one spiked frame. It is
+    // opt-in for canvas, and meaningless for a one-shot paused frame.
+    const persistent = (isVideo && !opts.oneShot) || (isCanvas && CANVAS_REQUIRE_PERSIST);
+
+    if (!verdict) {
+      if (persistent) mediaConfirmed(el, false); // dilute the window; media stays visible
+      return;
+    }
+    if (!enabled) { stopSampling(el); return; } // extension disabled: stop re-classifying
+    if (persistent && !mediaConfirmed(el, true)) {
+      if (isCanvas) canvasForce.add(el); // static canvas: force a re-look next tick
+      return; // not confirmed yet: keep sampling
+    }
+    if (isVideo) {
+      blockMedia(el, verdict);
+      addVerdict(el.currentSrc || el.src);
+    } else {
+      occlude(el, verdict); // canvas / blob image
+    }
+    stopSampling(el);
+  };
+
   const job = {
     reqId, el, rank,
     complete() {
       if (activeSamples.delete(reqId)) pumpSamples();
+      if (el.dataset.nsfwSampleReq === reqId) delete el.dataset.nsfwSampleReq;
       onDone?.();
     },
     send() {
       if (el.dataset.nsfwSampleReq !== reqId) { job.complete(); return; } // superseded / stopped
-      try {
-        chrome.runtime.sendMessage(msg).then((res) => {
+
+      const onResult = (res) => {
+        try {
+          // Stopped or superseded while in flight (revealAll, pause, removal):
+          // drop the verdict rather than act on a stale request.
+          if (el.dataset.nsfwSampleReq !== reqId) return;
           if (res?.ok) {
-            const [nsfl, nsfw] = res.probs; // order: [NSFL, NSFW, SFW]
             const verdict = verdictFromProbs(res.probs);
-            console.log("[pornblock]", verdict || "SFW", res.ms + "ms",
-              { NSFL: nsfl.toFixed(3), NSFW: nsfw.toFixed(3), SFW: res.probs[2].toFixed(3) },
-              "frame", el.tagName, msg.kind);
-            if (verdict) {
-              if (enabled && el.tagName === "VIDEO") {
-                // Persistence: one spiked / degenerate frame must not stop a playing
-                // video. Require PERSIST_REQUIRED of the last PERSIST_WINDOW samples.
-                if (mediaConfirmed(el, true)) { blockMedia(el, verdict); addVerdict(el.currentSrc || el.src); stopSampling(el); }
-                // not confirmed yet: keep sampling — the 3s tick confirms or dilutes
-              } else if (enabled) {
-                occlude(el, verdict); stopSampling(el); // canvas: single sample
-              } else {
-                stopSampling(el); // extension disabled: stop re-classifying
-              }
-            } else {
-              if (el.tagName === "VIDEO") mediaConfirmed(el, false); // dilute the window
-              // SFW — media stays visible, keep sampling
+            if (SAMPLER_DEBUG) {
+              const [nsfl, nsfw, sfw] = res.probs; // order: [NSFL, NSFW, SFW]
+              dbg(verdict || "SFW", res.ms + "ms",
+                { NSFL: nsfl.toFixed(3), NSFW: nsfw.toFixed(3), SFW: sfw.toFixed(3) },
+                el.tagName, msg.kind);
             }
+            applyVerdict(verdict);
           } else if (res?.unclassifiable) {
-            // Undecodable on the offscreen side: leave visible, never retry.
-            el.dataset.nsfwUnclassifiable = "1";
-            console.debug("[pornblock] unclassifiable frame, leaving visible");
-            stopSampling(el);
+            markUnclassifiable(el, "undecodable frame"); // undecodable offscreen: never retry
           } else {
             console.warn("[pornblock] frame classify failed:", res?.error || "no response");
             // transient failure — keep the element tracked; the 3s interval retries
           }
-          job.complete();
-        }, (e) => {
-          if (String(e?.message || e).includes("Extension context invalidated")) {
-            contextValid();
-          } else {
-            console.warn("[pornblock] frame classify failed:", e?.message || e);
-            // transient failure — keep the element tracked; the 3s interval retries
-          }
-          job.complete();
-        });
+        } finally {
+          job.complete(); // always release the slot, even if a handler threw
+        }
+      };
+
+      const onError = (e) => {
+        if (String(e?.message || e).includes("Extension context invalidated")) {
+          contextValid();
+        } else {
+          console.warn("[pornblock] frame classify failed:", e?.message || e);
+          // transient failure — keep the element tracked; the 3s interval retries
+        }
+        job.complete();
+      };
+
+      try {
+        chrome.runtime.sendMessage(msg).then(onResult, onError);
       } catch (e) {
         // sendMessage throws synchronously when the context is invalidated
         contextValid();
@@ -279,7 +342,11 @@ function sendSample(msg, el, reqId, onDone) {
 function pumpSamples() {
   while (activeSamples.size < MAX_ACTIVE_SAMPLES && sampleQueue.length > 0) {
     const job = sampleQueue.shift();
-    if (!job.el.isConnected || job.el.dataset.nsfwOccluded || job.el.dataset.nsfwUnclassifiable) continue;
+    if (!job.el.isConnected || job.el.dataset.nsfwOccluded || job.el.dataset.nsfwUnclassifiable) {
+      // Dropped without sending: don't leave the element marked in-flight.
+      if (job.el.dataset.nsfwSampleReq === job.reqId) delete job.el.dataset.nsfwSampleReq;
+      continue;
+    }
     activeSamples.add(job.reqId);
     job.send();
   }
@@ -301,7 +368,10 @@ function watchPoster(video) {
   if (video.dataset.nsfwPosterWait) return; // already waiting for a poster
   video.dataset.nsfwPosterWait = "1";
   const posterMo = new MutationObserver(() => {
-    if (video.dataset.nsfwPosterWait !== "1") return;
+    if (video.dataset.nsfwPosterWait !== "1" || !video.isConnected) {
+      posterMo.disconnect(); // removed from the page / no longer waiting: don't leak the observer
+      return;
+    }
     const u = video.poster;
     if (isClassifiableUrl(u)) {
       delete video.dataset.nsfwPosterWait;
@@ -323,12 +393,11 @@ function classifyPoster(video, url) {
       .then((res) => {
         delete video.dataset.nsfwPosterReq;
         if (!res || !res.ok) {
-          if (res?.unclassifiable)
-            console.debug("[pornblock] poster unclassifiable, leaving visible:", url);
+          if (res?.unclassifiable) dbg("poster unclassifiable, leaving visible");
           return;
         }
         const verdict = verdictFromProbs(res.probs);
-        console.log("[pornblock]", verdict || "SFW", res.ms + "ms", "poster", url);
+        dbg(verdict || "SFW", res.ms + "ms", "poster");
         if (verdict && enabled) blockMedia(video, verdict);
         // SFW poster — video stays visible
       })
@@ -354,8 +423,15 @@ function watchMedia(el) {
   el.addEventListener("play", () => startSampling(el));
   el.addEventListener("pause", () => stopSampling(el));
   el.addEventListener("ended", () => stopSampling(el));
+  // A seek while paused shows a new frame: allow the one-shot to run again.
+  el.addEventListener("seeked", () => {
+    if (el.paused) {
+      delete el.dataset.nsfwPausedFrame;
+      startSampling(el);
+    }
+  });
   mediaIo.observe(el);
-  if (el.tagName === "VIDEO") watchPoster(el); // NSFW posters block even unplayed
+
   // Structural block: same container as a confirmed NSFW video -> block any
   // replacement <video> (seek / player re-create) immediately, no re-sampling.
   // Container blocks expire after 30s to avoid poisoning YouTube containers
@@ -371,9 +447,11 @@ function watchMedia(el) {
     } else {
       blockMedia(el, "NSFW");
       mediaWatchers.delete(el);
-      return;
+      return; // blocked outright: no poster fetch needed
     }
   }
+
+  if (el.tagName === "VIDEO") watchPoster(el); // NSFW posters block even unplayed
   startSampling(el); // already playing + visible: start on the 3s cadence now
 }
 
@@ -381,9 +459,9 @@ function watchMedia(el) {
 // page-scoped blob: URLs, so the image itself is the decoder: wait for
 // decode(), draw to a canvas, ship the JPEG as CLASSIFY_FRAME. The in-page
 // canvas is untainted for same-origin content; cross-origin content baked
-// into a blob taints it -> toDataURL throws SecurityError -> unclassifiable,
-// leave visible. No timers, no re-sampling: a blob animated-GIF is captured
-// as ONE frame (acceptable) - that's why there is no nsfwSampleTimer.
+// into a blob taints it -> SecurityError -> unclassifiable, leave visible.
+// No timers, no re-sampling: a blob animated-GIF is captured as ONE frame
+// (acceptable) - that's why there is no nsfwSampleTimer.
 // mediaWatchers keeps revealAll()/rearmMedia() consistent with other media;
 // stopSampling on a no-timer element is a safe no-op here.
 async function watchBlobImg(img) {
@@ -391,40 +469,25 @@ async function watchBlobImg(img) {
   img.dataset.nsfwBlobWatch = "1";
   mediaWatchers.add(img);
 
-  let w = img.naturalWidth, h = img.naturalHeight;
   try { await img.decode?.(); } catch {}
-  w = img.naturalWidth; h = img.naturalHeight;
-  // Undecodable or decorative-size: nothing to classify - leave visible.
-  if (Math.max(w, h) < MIN_W) {
+  const w = img.naturalWidth, h = img.naturalHeight;
+  // Removed while decoding, or undecodable / decorative-size: nothing to classify.
+  if (!img.isConnected || Math.max(w, h) < MIN_W) {
     mediaWatchers.delete(img);
     return;
   }
 
-  // Cap the longest side at 2048px - downscale, don't upscale.
-  const maxSide = 2048;
-  const scale = Math.min(1, maxSide / Math.max(w, h));
-  const cw = Math.max(1, Math.round(w * scale));
-  const ch = Math.max(1, Math.round(h * scale));
-  const c = document.createElement("canvas");
-  c.width = cw;
-  c.height = ch;
-  const cx = c.getContext("2d");
   let dataUrl;
   try {
-    cx.drawImage(img, 0, 0, cw, ch);
-    dataUrl = c.toDataURL("image/jpeg", 0.8); // throws SecurityError if tainted
+    // No degenerate check here (matches previous behavior for still images).
+    dataUrl = captureJpeg(img, w, h, SAMPLER_BLOB_MAX_SIDE, 0.8, true);
   } catch (e) {
     // ANY capture failure means "no pixels" - a tainted canvas (SecurityError)
     // or a broken canvas API (getContext null, drawImage TypeError, ...).
     // Either way: unclassifiable, leave visible. Never block on it and never
     // reject - watchBlobImg runs fire-and-forget from routeImg.
-    img.dataset.nsfwUnclassifiable = "1";
-    if (e instanceof DOMException && e.name === "SecurityError") {
-      console.debug("[pornblock] unclassifiable blob image (tainted), leaving visible:", img.currentSrc || img.src);
-    } else {
-      console.warn("[pornblock] blob image capture failed, leaving visible:", e?.message || e);
-    }
-    stopSampling(img);
+    if (!isSecurityError(e)) console.warn("[pornblock] blob image capture failed, leaving visible:", e?.message || e);
+    markUnclassifiable(img, "blob image");
     return;
   }
 
@@ -439,7 +502,7 @@ async function watchBlobImg(img) {
     videoId: img.id || reqId,
     kind: "blobimg",
     dataUrl,
-  }, img, reqId, () => { delete img.dataset.nsfwSampleReq; });
+  }, img, reqId);
   // Verdict handling lives in sendSample(): verdict -> occlude(img, verdict)
   // (IMG branch), SFW -> visible, unclassifiable/failed -> stopSampling.
 }
