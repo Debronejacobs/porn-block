@@ -167,6 +167,8 @@ function revealAll() {
         try { i.load(); } catch {}
       }
       delete i.dataset.nsfwPosterReq;
+      delete i.dataset.nsfwPosterProvisional;
+      delete i.dataset.nsfwPausedFrame;
       delete i.dataset.nsfwOccluded;
     });
     r.querySelectorAll("[data-pb-container-blocked]").forEach((e) => {
