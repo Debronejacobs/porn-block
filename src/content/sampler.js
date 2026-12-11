@@ -3,13 +3,19 @@
 // sendSample, pumpSamples, watchPoster, classifyPoster, watchMedia, watchBlobImg.
 // Fixed 3s cadence, at most 2 concurrent samples, most-visible first; unclassifiable => leave visible.
 // A playing video only blocks after 2-of-last-3 samples; degenerate frames are skipped.
-// A paused video gets one frame capture, and a single hit blocks it (no timer will follow up).
+// A paused video is multi-sampled (2-of-3 frames at small currentTime offsets)
+// before it blocks — a single frame never blocks.
+// A poster hit applies a PROVISIONAL block (blur only, source intact): real
+// frames re-verify it during playback/seeking and auto-reveal if they're safe.
 
 // ---- Tunables (new in this version) ---------------------------------------
 const SAMPLER_DEBUG = false;          // verbose per-sample logging; never logs URLs
 const SAMPLER_MAX_SIDE = 1024;        // downscale video/canvas frames to this longest side
 const SAMPLER_BLOB_MAX_SIDE = 2048;   // blob images keep a higher cap (one-shot, no cadence cost)
 const CANVAS_REQUIRE_PERSIST = false; // true: canvas needs 2-of-3 like video (adds ~3s before a block)
+const PAUSE_SAMPLE_COUNT = 3;         // paused-video one-shot: frames sampled per verification pass
+const PAUSE_SAMPLE_STEP = 0.5;        // seconds between paused-sample offsets
+const POSTER_VERIFY_SAMPLES = 3;      // provisional poster block: safe real frames needed to auto-reveal
 
 // Per-canvas state kept out of the DOM (was a full data URL in a data- attribute).
 const canvasLastHash = new WeakMap(); // el -> hash of last classified frame
@@ -55,11 +61,19 @@ function stopSampling(el) {
   }
   const qi = sampleQueue.findIndex((q) => q.el === el);
   if (qi !== -1) sampleQueue.splice(qi, 1);
+  // A provisional poster block must keep being verified while paused: the
+  // cadence interval skips paused ticks, so (re)arm its multi-sample pass.
+  // Runs AFTER the in-flight cleanup above so the new pass can dispatch.
+  // (A confirmed/proven block has no nsfwPosterProvisional marker and stops.)
+  if (el.tagName === "VIDEO" && el.dataset.nsfwOccluded &&
+      el.dataset.nsfwPosterProvisional === "1" && el.isConnected && enabled) {
+    startPausePass(el);
+  }
 }
 
 function sampleEligible(el) {
   if (!el.isConnected || !enabled || !contextValid()) return false;
-  if (el.dataset.nsfwOccluded) return false;         // already darkened — done
+  if (el.dataset.nsfwOccluded && el.dataset.nsfwPosterProvisional !== "1") return false; // confirmed block — done
   if (el.dataset.nsfwUnclassifiable) return false;  // tainted / undecodable — leave visible
   if (el.dataset.nsfwSampleReq) return false;       // a sample is in flight
   if (el.dataset.nsfwBlobWatch) return false;       // one-shot blob capture - never cadence-sample
@@ -67,14 +81,19 @@ function sampleEligible(el) {
 }
 
 // Capture + send one video frame. Returns true if a sample was dispatched.
-function sampleVideoFrame(el, oneShot) {
-  let dataUrl;
-  try {
-    dataUrl = drawFrame(el); // throws SecurityError on a cross-origin tainted canvas
-  } catch (e) {
-    if (isSecurityError(e)) markUnclassifiable(el, "cross-origin tainted <video>");
-    else console.warn("[pornblock] frame capture failed:", e?.message || e); // retry on a later tick
-    return false;
+// pausedPass: this frame belongs to a paused-video verification pass — its
+// verdict goes to the PAUSE window (2-of-3) instead of the playing window,
+// and the pass is advanced when the result comes back.
+function sampleVideoFrame(el, oneShot, dataUrlArg, pausedPass) {
+  let dataUrl = dataUrlArg;
+  if (dataUrl === undefined) {
+    try {
+      dataUrl = drawFrame(el); // throws SecurityError on a cross-origin tainted canvas
+    } catch (e) {
+      if (isSecurityError(e)) markUnclassifiable(el, "cross-origin tainted <video>");
+      else console.warn("[pornblock] frame capture failed:", e?.message || e); // retry on a later tick
+      return false;
+    }
   }
   if (!dataUrl || !sampleEligible(el)) return false; // degenerate frame - skip
   const reqId = "f" + ++reqCounter;
@@ -87,8 +106,159 @@ function sampleVideoFrame(el, oneShot) {
     kind: "video",
     dataUrl,
     ts: Math.round(performance.now()),
-  }, el, reqId, null, { oneShot });
+  }, el, reqId, null, { oneShot, pausedPass });
+  // The job may have been dropped synchronously (context dead / send throw):
+  // release the pass so it doesn't wait on a sample that will never answer.
+  if (pausedPass && pausedPass.pending > 0 && el.dataset.nsfwSampleReq !== reqId) {
+    pausedPass.pending--;
+    pausedPass.settled++;
+  }
   return true;
+}
+
+// ---- Paused-video multi-sampling (2-of-3) ----------------------------------
+// A paused / never-played video used to block on ONE captured frame — often
+// visually identical to the poster, so a single model misread blocked it.
+// Now a verification pass captures up to PAUSE_SAMPLE_COUNT frames at small
+// currentTime offsets and only blocks when PAUSE_REQUIRED of them are hits.
+// Frames that can't be decoded (seek stalls, short clips) are skipped rather
+// than counted either way; the pass finalizes after a bounded settle time.
+
+const pausePasses = new WeakMap(); // el -> { sent, pending, settled, timer }
+
+function startPausePass(el) {
+  if (pausePasses.has(el)) return; // a pass is already running
+  if (el.dataset.nsfwUnclassifiable || el.dataset.nsfwOccluded) return;
+  if (!el.isConnected || !contextValid()) return;
+  const duration = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
+  const base = el.currentTime || 0;
+  const offsets = [0];
+  for (let i = 1; i < PAUSE_SAMPLE_COUNT; i++) {
+    const t = base + i * PAUSE_SAMPLE_STEP;
+    if (duration && t >= duration) break; // clip too short for more offsets
+    offsets.push(t);
+  }
+  const pass = { sent: 0, pending: 0, settled: 0, timer: 0, el };
+  pausePasses.set(el, pass);
+  // Mark the paused position as sampled up-front: offsets advance currentTime,
+  // so a re-entrant startSampling() must not launch a second concurrent pass.
+  // A non-confirming finalize clears it again (fresh pass on next seek/enter).
+  el.dataset.nsfwPausedFrame = "1";
+  sendNextPauseFrame(pass, offsets, 0);
+}
+
+function endPausePass(el) {
+  const pass = pausePasses.get(el);
+  if (!pass) return;
+  if (pass.timer) clearTimeout(pass.timer);
+  pausePasses.delete(el);
+}
+
+// Arm a bounded settle timer: if no further seeked/pause event follows, close
+// the pass with whatever confirmations arrived (a hit-poor pass stays visible).
+function armPauseSettle(pass) {
+  if (pass.timer) clearTimeout(pass.timer);
+  pass.timer = setTimeout(() => finalizePausePass(pass.el), PAUSE_SAMPLE_COUNT * FRAME_CADENCE_MS);
+}
+
+function finalizePausePass(el) {
+  const w = pauseWindows.get(el) || [];
+  pauseWindows.set(el, []); // a later seek starts a fresh pass/window
+  endPausePass(el);
+  if (w.reduce((a, b) => a + b, 0) >= PAUSE_REQUIRED) {
+    if (enabled && el.isConnected && !el.dataset.nsfwOccluded) {
+      blockMedia(el, "NSFW");
+      addVerdict(el.currentSrc || el.src);
+    }
+  } else if (el.dataset.nsfwPosterProvisional !== "1") {
+    // Not confirmed: leave visible; re-arm so play/seek can start a new pass.
+    delete el.dataset.nsfwPausedFrame;
+  }
+}
+
+function sendNextPauseFrame(pass, offsets, idx) {
+  const el = pass.el;
+  if (pass.settled || !el.isConnected || el.dataset.nsfwOccluded ||
+      el.dataset.nsfwUnclassifiable || !enabled) {
+    endPausePass(el);
+    return;
+  }
+  if (idx >= offsets.length) {
+    if (pass.pending === 0) finalizePausePass(el); // all sent frames answered
+    else armPauseSettle(pass);                      // wait for in-flight results
+    return;
+  }
+  if (el.dataset.nsfwSampleReq) { armPauseSettle(pass); return; } // another sample in flight
+
+  const t = offsets[idx];
+  const advance = () => sendNextPauseFrame(pass, offsets, idx + 1);
+  if (t === (el.currentTime || 0)) {
+    pass.sent++; pass.pending++;
+    const ok = sampleVideoFrame(el, true, undefined, pass);
+    pass.pending--;
+    if (!ok) {
+      pass.sent--;
+      if (el.dataset.nsfwUnclassifiable) { endPausePass(el); return; }
+      // transient capture failure: count as a settled non-hit
+      pass.settled++;
+      const w = pauseWindows.get(el) || []; w.push(0);
+      pauseWindows.set(el, w.slice(-PAUSE_WINDOW));
+    }
+    advance();
+    return;
+  }
+  // Seek to the next offset; draw + send from the seeked handler.
+  let seekTimer = setTimeout(() => {
+    el.removeEventListener("seeked", onSeeked);
+    pass.settled++; // undecodable offset: skip, don't count either way
+    advance();
+  }, 4000);
+  const onSeeked = () => {
+    clearTimeout(seekTimer);
+    el.removeEventListener("seeked", onSeeked);
+    if (pass.settled || el.dataset.nsfwOccluded || el.dataset.nsfwUnclassifiable) return;
+    let dataUrl;
+    try {
+      dataUrl = drawFrame(el);
+    } catch (e) {
+      if (isSecurityError(e)) markUnclassifiable(el, "cross-origin tainted <video>");
+      pass.settled++;
+      advance();
+      return;
+    }
+    if (!dataUrl) { pass.settled++; advance(); return; } // degenerate frame: skip
+    pass.sent++; pass.pending++;
+    sampleVideoFrame(el, true, dataUrl, pass);
+    advance();
+  };
+  el.addEventListener("seeked", onSeeked);
+  try { el.currentTime = t; } catch {
+    clearTimeout(seekTimer);
+    el.removeEventListener("seeked", onSeeked);
+    pass.settled++;
+    advance();
+  }
+}
+
+// Called by sendSample when a paused-pass frame's verdict arrives.
+function pausePassResult(pass, isHit) {
+  pass.pending--;
+  pass.settled++;
+  const el = pass.el;
+  const w = pauseWindows.get(el) || [];
+  w.push(isHit ? 1 : 0);
+  pauseWindows.set(el, w.slice(-PAUSE_WINDOW));
+  const hits = w.reduce((a, b) => a + b, 0);
+  if (hits >= PAUSE_REQUIRED) {
+    finalizePausePass(el); // blocks via the shared confirmation path
+    return;
+  }
+  // Early release for a provisional poster block: enough safe real samples
+  // have now disproved the poster verdict.
+  if (el.dataset.nsfwPosterProvisional === "1" &&
+      w.filter(Boolean).length === 0 && w.length >= POSTER_VERIFY_SAMPLES) {
+    revealProvisional(el);
+  }
 }
 
 function startSampling(el) {
@@ -97,25 +267,29 @@ function startSampling(el) {
   const r = el.getBoundingClientRect();
   if (Math.max(r.width, r.height) < MIN_W) return;
 
-  // Paused one-shot, gated by viewport proximity. Otherwise fall through and
-  // arm the interval so the first real frame is sampled once it plays.
-  // Skipped when: a poster check is pending, the poster owns the unplayed
-  // signal, or this paused frame was already sampled.
+  // Paused multi-sample pass, gated by viewport proximity. Otherwise fall
+  // through and arm the interval so the first real frame is sampled once it
+  // plays. Skipped when: a poster check is pending, or this paused position
+  // was already sampled (a provisional poster block still gets verified here).
   const near = r.top < innerHeight + PROXIMITY && r.bottom > -PROXIMITY &&
                r.left < innerWidth + PROXIMITY && r.right > -PROXIMITY;
-  const wantsOneShot =
+  const wantsPass =
     el.tagName === "VIDEO" && el.paused && el.readyState >= 2 && near &&
     !el.dataset.nsfwPosterReq &&
-    !el.dataset.nsfwPausedFrame &&
-    !(el.poster && isClassifiableUrl(el.poster));
-  if (wantsOneShot) {
-    if (sampleVideoFrame(el, true)) return;
-    if (el.dataset.nsfwUnclassifiable) return;
-    // degenerate / transient failure: fall through and arm the interval
+    (!el.dataset.nsfwOccluded || el.dataset.nsfwPosterProvisional === "1") &&
+    (!el.dataset.nsfwPausedFrame || el.dataset.nsfwPosterProvisional === "1");
+  if (wantsPass) {
+    startPausePass(el);
+    if (el.dataset.nsfwUnclassifiable ||
+        (el.dataset.nsfwOccluded && el.dataset.nsfwPosterProvisional !== "1")) return;
+    // If a pass couldn't run (defensive), fall through and arm the interval.
+    if (pausePasses.has(el) || el.dataset.nsfwPausedFrame) return;
   }
 
   el.dataset.nsfwSampleTimer = String(setInterval(() => {
-    if (!el.isConnected || el.dataset.nsfwOccluded) { stopSampling(el); return; }
+    if (!el.isConnected || (el.dataset.nsfwOccluded && el.dataset.nsfwPosterProvisional !== "1")) {
+      stopSampling(el); return;
+    }
     if (!sampleEligible(el)) return; // unclassifiable / in flight — tick skipped
     if (el.tagName === "VIDEO" && (el.paused || el.readyState < 2)) return; // paused: tick skipped
     sampleVideoFrame(el, false);
@@ -124,12 +298,12 @@ function startSampling(el) {
 
 // Sliding-window persistence: push this sample's verdict for el and report
 // whether it should block now.
-function mediaConfirmed(el, isHit) {
+function mediaConfirmed(el, isHit, windowSize = PERSIST_WINDOW, required = PERSIST_REQUIRED) {
   let w = mediaWindows.get(el) || [];
   w.push(isHit ? 1 : 0);
-  if (w.length > PERSIST_WINDOW) w = w.slice(-PERSIST_WINDOW);
+  if (w.length > windowSize) w = w.slice(-windowSize);
   mediaWindows.set(el, w);
-  return w.reduce((a, b) => a + b, 0) >= PERSIST_REQUIRED;
+  return w.reduce((a, b) => a + b, 0) >= required;
 }
 
 // True when the frame is degenerate (near-black or low-contrast: buffering,
@@ -240,8 +414,8 @@ function startCanvasSampling(el) {
   }, FRAME_CADENCE_MS));
 }
 
-// opts.oneShot: paused-video single capture; a hit blocks immediately because
-// no timer exists to collect a second confirming sample.
+// opts.oneShot: paused-video capture (part of a 2-of-3 multi-sample pass).
+// opts.pausedPass: the verification-pass handle; the verdict is routed to it.
 // onDone is kept for backward compatibility with other modules.
 function sendSample(msg, el, reqId, onDone, opts = {}) {
   // Most-visible first: rank = intersection ratio x on-screen area.
@@ -253,20 +427,42 @@ function sendSample(msg, el, reqId, onDone, opts = {}) {
   const applyVerdict = (verdict) => {
     const isVideo = el.tagName === "VIDEO";
     const isCanvas = el.tagName === "CANVAS";
+    // Paused-pass frames are confirmed by the pass's own 2-of-3 window.
+    if (opts.pausedPass) {
+      opts.pausedPass.settled++; // count this result as settled regardless of verdict
+      pausePassResult(opts.pausedPass, !!verdict);
+      return;
+    }
     // Persistence guards a *playing* video against one spiked frame. It is
-    // opt-in for canvas, and meaningless for a one-shot paused frame.
-    const persistent = (isVideo && !opts.oneShot) || (isCanvas && CANVAS_REQUIRE_PERSIST);
+    // opt-in for canvas; a non-provisional paused capture goes through its
+    // own multi-sample pass above.
+    const persistent = isVideo || (isCanvas && CANVAS_REQUIRE_PERSIST);
 
     if (!verdict) {
+      // Provisional poster block: safe real frames can disprove the poster
+      // verdict and auto-reveal the video (own window, not the playing one).
+      if (isVideo && el.dataset.nsfwPosterProvisional === "1") {
+        if (mediaConfirmed(el, false, PAUSE_WINDOW, PAUSE_REQUIRED)) revealProvisional(el);
+        return;
+      }
       if (persistent) mediaConfirmed(el, false); // dilute the window; media stays visible
       return;
     }
     if (!enabled) { stopSampling(el); return; } // extension disabled: stop re-classifying
+    // A provisional poster block is already occluded — a real hit makes it
+    // permanent: keep sampling so playback keeps getting verified, but don't
+    // re-block or double-count the tripwire verdict.
+    if (isVideo && el.dataset.nsfwPosterProvisional === "1") {
+      delete el.dataset.nsfwPosterProvisional;
+      addVerdict(el.currentSrc || el.src);
+      return;
+    }
     if (persistent && !mediaConfirmed(el, true)) {
       if (isCanvas) canvasForce.add(el); // static canvas: force a re-look next tick
       return; // not confirmed yet: keep sampling
     }
     if (isVideo) {
+      endPausePass(el);
       blockMedia(el, verdict);
       addVerdict(el.currentSrc || el.src);
     } else {
@@ -356,9 +552,11 @@ function pumpSamples() {
 // played — and cross-origin <video> sources taint the canvas, so frame
 // sampling can't classify them at all. The poster is a plain image URL:
 // classify it through the offscreen fetch path (no canvas, cross-origin OK).
-// NSFW poster => block the video immediately, without waiting for it to
-// play. Posters are often set AFTER the element is inserted (lazy players),
-// so if there isn't one yet we wait for it rather than giving up.
+// NSFW poster => PROVISIONAL block (blur only, source intact) without waiting
+// for playback: model misreads of stylized thumbnails are common, so real
+// frames re-verify the verdict during playback/seeking and auto-reveal the
+// video when they're safe. Posters are often set AFTER the element is inserted
+// (lazy players), so if there isn't one yet we wait for it rather than giving up.
 function watchPoster(video) {
   const url = video.poster;
   if (isClassifiableUrl(url)) {
@@ -382,8 +580,9 @@ function watchPoster(video) {
   posterMo.observe(video, { attributeFilter: ["poster", "src"] });
 }
 
-// Classify a concrete poster URL (offscreen fetch path) and block the video
-// on a NSFW/NSFL verdict.
+// Classify a concrete poster URL (offscreen fetch path). A NSFW/NSFL verdict
+// applies a provisional blur (provisionalBlock) — NOT the full source-killing
+// block — so playback/seeking frames can still re-verify and auto-reveal.
 function classifyPoster(video, url) {
   if (video.dataset.nsfwPosterReq) return;
   const reqId = "p" + ++reqCounter;
@@ -398,7 +597,7 @@ function classifyPoster(video, url) {
         }
         const verdict = verdictFromProbs(res.probs);
         dbg(verdict || "SFW", res.ms + "ms", "poster");
-        if (verdict && enabled) blockMedia(video, verdict);
+        if (verdict && enabled) provisionalBlock(video, verdict);
         // SFW poster — video stays visible
       })
       .catch((e) => {
@@ -409,6 +608,40 @@ function classifyPoster(video, url) {
     contextValid();
     delete video.dataset.nsfwPosterReq;
   }
+}
+
+// Provisional poster block: blur + indicator only. The src stays attached and
+// play() stays functional so real frames keep flowing to the sampler; each
+// safe sample counts toward an auto-reveal, any hit makes the block permanent.
+function provisionalBlock(video, verdict) {
+  if (video.dataset.nsfwOccluded) return; // already blocked (confirmed or provisional)
+  video.dataset.nsfwOccluded = verdict;
+  video.dataset.nsfwPosterProvisional = "1";
+  video.style.filter = "brightness(0)";
+  video.style.transition = "filter 0.2s ease";
+  video.style.pointerEvents = "none"; // not clickable while provisional
+  attachIndicator(video, verdict);
+  // Kick verification now (also runs for paused autoplay previews): the pass
+  // captures frames at small offsets and confirms or disproves the poster.
+  startSampling(video);
+}
+
+// Auto-reveal a provisional poster block that real frames have disproved.
+function revealProvisional(el) {
+  delete el.dataset.nsfwPosterProvisional;
+  delete el.dataset.nsfwOccluded;
+  delete el.dataset.nsfwPausedFrame;
+  pauseWindows.set(el, []);
+  mediaWindows.set(el, []);
+  el.style.filter = "";
+  el.style.pointerEvents = "";
+  document.querySelectorAll(".nsfw-indicator").forEach((n) => {
+    if (n.previousSibling === el) n.remove();
+  });
+  // Re-arm: playing resumes the cadence; paused gets a fresh verification pass
+  // on the next seek / visibility tick instead of being frozen out by the
+  // stale nsfwPausedFrame marker.
+  startSampling(el);
 }
 
 // watchMedia now only handles <video> elements. Animated <img> detection
@@ -423,10 +656,12 @@ function watchMedia(el) {
   el.addEventListener("play", () => startSampling(el));
   el.addEventListener("pause", () => stopSampling(el));
   el.addEventListener("ended", () => stopSampling(el));
-  // A seek while paused shows a new frame: allow the one-shot to run again.
+  // A seek while paused shows a new frame: start a fresh multi-sample pass.
   el.addEventListener("seeked", () => {
     if (el.paused) {
+      endPausePass(el); // stale pass from the previous position: drop it
       delete el.dataset.nsfwPausedFrame;
+      pauseWindows.set(el, []); // new position = new evidence
       startSampling(el);
     }
   });
